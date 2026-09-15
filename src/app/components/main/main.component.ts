@@ -6,16 +6,18 @@ import { Subscription } from 'rxjs';
 import { TimerService } from '../../services/timer.service';
 import { StorageService } from '../../services/storage.service';
 import { TodosService } from '../../services/todos.service';
+import { SemesterService, TopicGroup } from '../../services/semester.service';
 import { Topic } from '../../models/topic.model';
 import { StudySession } from '../../models/session.model';
 import { Todo } from '../../models/todo.model';
+import { TopicSelectComponent } from '../shared/topic-select/topic-select.component';
 
 interface DayBar { label: string; secsLearning: number; secsLecture: number; isToday: boolean; dateIso: string; }
 
 @Component({
   selector: 'app-main',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, TopicSelectComponent],
   templateUrl: './main.component.html',
 })
 export class MainComponent implements OnInit, OnDestroy {
@@ -55,6 +57,8 @@ export class MainComponent implements OnInit, OnDestroy {
 
   // Data
   topics: Topic[] = [];
+  currentSemesterTopics: Topic[] = [];
+  otherSemesterTopicGroups: TopicGroup[] = [];
   recentSessions: StudySession[] = [];
   todaysTodos: Todo[] = [];
   todaysCompletedTodos: Todo[] = [];
@@ -74,6 +78,7 @@ export class MainComponent implements OnInit, OnDestroy {
     public timer: TimerService,
     public storage: StorageService,
     public todosService: TodosService,
+    private semesterService: SemesterService,
     private router: Router,
     private cdr: ChangeDetectorRef
   ) {}
@@ -86,6 +91,9 @@ export class MainComponent implements OnInit, OnDestroy {
     this.subs.add(this.timer.mode$.subscribe(m => (this.mode = m)));
     this.subs.add(this.storage.topics$.subscribe(t => {
       this.topics = t;
+      const { current, otherGroups } = this.semesterService.splitTopicsByCurrentSemester(t);
+      this.currentSemesterTopics = current;
+      this.otherSemesterTopicGroups = otherGroups;
       console.log('Main: Topics updated:', t);
       this.scheduleViewUpdate();
     }));

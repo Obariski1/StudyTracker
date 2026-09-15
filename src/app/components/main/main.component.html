@@ -54,10 +54,12 @@
         </div>
 
         <label class="form-label">Themen</label>
-        <select class="form-control module-select" [class.placeholder]="!selectedTopicId" [(ngModel)]="selectedTopicId" [disabled]="(timer.running$ | async) ?? false">
-          <option value=""></option>
-          <option *ngFor="let t of topics" [value]="t.id">{{ t.name }}</option>
-        </select>
+        <app-topic-select
+          [currentTopics]="currentSemesterTopics"
+          [otherGroups]="otherSemesterTopicGroups"
+          [(value)]="selectedTopicId"
+          [disabled]="(timer.running$ | async) ?? false">
+        </app-topic-select>
 
         <label class="form-label" style="margin-top:14px">Notiz</label>
         <textarea class="form-control note-input" [(ngModel)]="note"
@@ -128,10 +130,11 @@
 
         <div style="margin-bottom: 16px;">
           <label class="form-label">Themen</label>
-          <select class="form-control" [(ngModel)]="loggedSessionTopicId" name="topicId">
-            <option value=""></option>
-            <option *ngFor="let t of topics" [value]="t.id">{{ t.name }}</option>
-          </select>
+          <app-topic-select
+            [currentTopics]="currentSemesterTopics"
+            [otherGroups]="otherSemesterTopicGroups"
+            [(value)]="loggedSessionTopicId">
+          </app-topic-select>
         </div>
 
         <div style="margin-bottom: 16px;">
@@ -190,10 +193,11 @@
 
         <div style="margin-bottom: 16px;">
           <label class="form-label">Themen</label>
-          <select class="form-control" [(ngModel)]="editingSessionTopicId" name="editingTopicId">
-            <option value=""></option>
-            <option *ngFor="let t of topics" [value]="t.id">{{ t.name }}</option>
-          </select>
+          <app-topic-select
+            [currentTopics]="currentSemesterTopics"
+            [otherGroups]="otherSemesterTopicGroups"
+            [(value)]="editingSessionTopicId">
+          </app-topic-select>
         </div>
 
         <div style="margin-bottom: 16px;">
