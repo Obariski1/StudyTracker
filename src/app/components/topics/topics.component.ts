@@ -4,15 +4,11 @@ import { FormsModule } from '@angular/forms';
 import { Subscription } from 'rxjs';
 import { StorageService } from '../../services/storage.service';
 import { TodosService } from '../../services/todos.service';
+import { SemesterService, TopicGroup, NO_SEMESTER_LABEL } from '../../services/semester.service';
 import { Topic } from '../../models/topic.model';
 import { StudySession } from '../../models/session.model';
 import { Todo } from '../../models/todo.model';
 import { TopicModalComponent } from '../shared/topic-modal/topic-modal.component';
-
-interface TopicGroup {
-  label: string;
-  topics: Topic[];
-}
 
 @Component({
   selector: 'app-topics',
@@ -26,24 +22,21 @@ export class TopicsComponent implements OnInit, OnDestroy {
   todos: Todo[] = [];
   showModal = false;
   editingTopic: Topic | null = null;
-  currentSemesterLabel = 'Ohne Semester';
+  currentSemesterLabel = NO_SEMESTER_LABEL;
   selectedCurrentSemester = 'auto';
 
-  private readonly currentSemesterStorageKey = 'studyTracker.currentSemesterLabel';
   private openSemesters = new Set<string>();
 
   private subs = new Subscription();
 
   constructor(
     private storage: StorageService,
-    private todosService: TodosService
+    private todosService: TodosService,
+    private semesterService: SemesterService
   ) {}
 
   ngOnInit(): void {
-    const storedCurrentSemester = localStorage.getItem(this.currentSemesterStorageKey);
-    if (storedCurrentSemester && storedCurrentSemester.trim()) {
-      this.selectedCurrentSemester = storedCurrentSemester;
-    }
+    this.selectedCurrentSemester = this.semesterService.getSelectedSemester();
 
     this.subs.add(this.storage.topics$.subscribe(t => {
       this.topics = t;
@@ -60,21 +53,7 @@ export class TopicsComponent implements OnInit, OnDestroy {
   }
 
   get topicGroups(): TopicGroup[] {
-    const grouped = new Map<string, Topic[]>();
-
-    for (const topic of this.topics) {
-      const semester = topic.semester?.trim() || 'Ohne Semester';
-      const current = grouped.get(semester) ?? [];
-      current.push(topic);
-      grouped.set(semester, current);
-    }
-
-    return [...grouped.entries()]
-      .sort(([a], [b]) => this.compareSemesterLabels(a, b))
-      .map(([label, topics]) => ({
-        label,
-        topics,
-      }));
+    return this.semesterService.groupTopicsBySemester(this.topics);
   }
 
   semesterSessionCount(label: string): number {
@@ -122,7 +101,7 @@ export class TopicsComponent implements OnInit, OnDestroy {
 
   setCurrentSemesterSelection(value: string): void {
     this.selectedCurrentSemester = value;
-    localStorage.setItem(this.currentSemesterStorageKey, value);
+    this.semesterService.setSelectedSemester(value);
     this.syncSemesterFolders();
   }
 
@@ -150,41 +129,16 @@ export class TopicsComponent implements OnInit, OnDestroy {
     return h > 0 ? `${h}h ${m}m` : `${m}m`;
   }
 
-  private compareSemesterLabels(a: string, b: string): number {
-    const aOrder = this.semesterOrder(a);
-    const bOrder = this.semesterOrder(b);
-
-    if (aOrder === bOrder) {
-      return a.localeCompare(b, 'de');
-    }
-
-    return bOrder - aOrder;
-  }
-
-  private semesterOrder(label: string): number {
-    if (label === 'Ohne Semester') {
-      return Number.MAX_SAFE_INTEGER;
-    }
-
-    const match = label.match(/\d+/);
-    if (!match) {
-      return Number.MAX_SAFE_INTEGER - 1;
-    }
-
-    return Number(match[0]);
-  }
-
   private topicIdsForSemester(label: string): Set<string> {
     const topicIds = this.topics
-      .filter(topic => (topic.semester?.trim() || 'Ohne Semester') === label)
+      .filter(topic => (topic.semester?.trim() || NO_SEMESTER_LABEL) === label)
       .map(topic => topic.id);
 
     return new Set(topicIds);
   }
 
   private syncSemesterFolders(): void {
-    const groups = this.topicGroups;
-    const labels = new Set(groups.map(group => group.label));
+    const labels = new Set(this.topicGroups.map(group => group.label));
 
     for (const openLabel of [...this.openSemesters]) {
       if (!labels.has(openLabel)) {
@@ -192,33 +146,12 @@ export class TopicsComponent implements OnInit, OnDestroy {
       }
     }
 
-    if (this.selectedCurrentSemester !== 'auto' && labels.has(this.selectedCurrentSemester)) {
-      this.currentSemesterLabel = this.selectedCurrentSemester;
-    } else {
-      if (this.selectedCurrentSemester !== 'auto' && !labels.has(this.selectedCurrentSemester)) {
-        this.selectedCurrentSemester = 'auto';
-        localStorage.setItem(this.currentSemesterStorageKey, 'auto');
-      }
-      this.currentSemesterLabel = this.detectCurrentSemesterLabel(groups);
+    if (this.selectedCurrentSemester !== 'auto' && !labels.has(this.selectedCurrentSemester)) {
+      this.selectedCurrentSemester = 'auto';
+      this.semesterService.setSelectedSemester('auto');
     }
 
+    this.currentSemesterLabel = this.semesterService.getCurrentSemesterLabel(this.topics);
     this.openSemesters.add(this.currentSemesterLabel);
-  }
-
-  private detectCurrentSemesterLabel(groups: TopicGroup[]): string {
-    const semesterGroups = groups
-      .filter(group => group.label !== 'Ohne Semester')
-      .map(group => ({
-        label: group.label,
-        order: this.semesterOrder(group.label),
-      }))
-      .filter(group => Number.isFinite(group.order));
-
-    if (semesterGroups.length === 0) {
-      return groups[0]?.label ?? 'Ohne Semester';
-    }
-
-    semesterGroups.sort((a, b) => a.order - b.order);
-    return semesterGroups[semesterGroups.length - 1].label;
   }
 }
