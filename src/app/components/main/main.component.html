@@ -54,13 +54,12 @@
         </div>
 
         <label class="form-label">Themen</label>
-        <select class="form-control module-select" [class.placeholder]="!selectedTopicId" [(ngModel)]="selectedTopicId" [disabled]="(timer.running$ | async) ?? false">
-          <option value=""></option>
-          <option *ngFor="let t of currentSemesterTopics" [value]="t.id">{{ t.name }}</option>
-          <optgroup *ngFor="let group of otherSemesterTopicGroups" [label]="group.label">
-            <option *ngFor="let t of group.topics" [value]="t.id">{{ t.name }}</option>
-          </optgroup>
-        </select>
+        <app-topic-select
+          [currentTopics]="currentSemesterTopics"
+          [otherGroups]="otherSemesterTopicGroups"
+          [(value)]="selectedTopicId"
+          [disabled]="(timer.running$ | async) ?? false">
+        </app-topic-select>
 
         <label class="form-label" style="margin-top:14px">Notiz</label>
         <textarea class="form-control note-input" [(ngModel)]="note"
@@ -131,13 +130,11 @@
 
         <div style="margin-bottom: 16px;">
           <label class="form-label">Themen</label>
-          <select class="form-control" [(ngModel)]="loggedSessionTopicId" name="topicId">
-            <option value=""></option>
-            <option *ngFor="let t of currentSemesterTopics" [value]="t.id">{{ t.name }}</option>
-            <optgroup *ngFor="let group of otherSemesterTopicGroups" [label]="group.label">
-              <option *ngFor="let t of group.topics" [value]="t.id">{{ t.name }}</option>
-            </optgroup>
-          </select>
+          <app-topic-select
+            [currentTopics]="currentSemesterTopics"
+            [otherGroups]="otherSemesterTopicGroups"
+            [(value)]="loggedSessionTopicId">
+          </app-topic-select>
         </div>
 
         <div style="margin-bottom: 16px;">
@@ -196,13 +193,11 @@
 
         <div style="margin-bottom: 16px;">
           <label class="form-label">Themen</label>
-          <select class="form-control" [(ngModel)]="editingSessionTopicId" name="editingTopicId">
-            <option value=""></option>
-            <option *ngFor="let t of currentSemesterTopics" [value]="t.id">{{ t.name }}</option>
-            <optgroup *ngFor="let group of otherSemesterTopicGroups" [label]="group.label">
-              <option *ngFor="let t of group.topics" [value]="t.id">{{ t.name }}</option>
-            </optgroup>
-          </select>
+          <app-topic-select
+            [currentTopics]="currentSemesterTopics"
+            [otherGroups]="otherSemesterTopicGroups"
+            [(value)]="editingSessionTopicId">
+          </app-topic-select>
         </div>
 
         <div style="margin-bottom: 16px;">

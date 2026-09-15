@@ -10,13 +10,14 @@ import { SemesterService, TopicGroup } from '../../services/semester.service';
 import { Topic } from '../../models/topic.model';
 import { StudySession } from '../../models/session.model';
 import { Todo } from '../../models/todo.model';
+import { TopicSelectComponent } from '../shared/topic-select/topic-select.component';
 
 interface DayBar { label: string; secsLearning: number; secsLecture: number; isToday: boolean; dateIso: string; }
 
 @Component({
   selector: 'app-main',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, TopicSelectComponent],
   templateUrl: './main.component.html',
 })
 export class MainComponent implements OnInit, OnDestroy {
