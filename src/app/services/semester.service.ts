@@ -60,13 +60,14 @@ export class SemesterService {
   }
 
   semesterOrder(label: string): number {
+    // Keep "Ohne Semester" at the very bottom, below any numbered semester.
     if (label === NO_SEMESTER_LABEL) {
-      return Number.MAX_SAFE_INTEGER;
+      return -1;
     }
 
     const match = label.match(/\d+/);
     if (!match) {
-      return Number.MAX_SAFE_INTEGER - 1;
+      return -1;
     }
 
     return Number(match[0]);
