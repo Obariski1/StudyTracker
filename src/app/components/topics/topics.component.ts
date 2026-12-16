@@ -3,11 +3,9 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Subscription } from 'rxjs';
 import { StorageService } from '../../services/storage.service';
-import { TodosService } from '../../services/todos.service';
 import { SemesterService, TopicGroup, NO_SEMESTER_LABEL } from '../../services/semester.service';
 import { Topic } from '../../models/topic.model';
 import { StudySession } from '../../models/session.model';
-import { Todo } from '../../models/todo.model';
 import { TopicModalComponent } from '../shared/topic-modal/topic-modal.component';
 
 @Component({
@@ -19,7 +17,6 @@ import { TopicModalComponent } from '../shared/topic-modal/topic-modal.component
 export class TopicsComponent implements OnInit, OnDestroy {
   topics: Topic[] = [];
   sessions: StudySession[] = [];
-  todos: Todo[] = [];
   showModal = false;
   editingTopic: Topic | null = null;
   currentSemesterLabel = NO_SEMESTER_LABEL;
@@ -31,7 +28,6 @@ export class TopicsComponent implements OnInit, OnDestroy {
 
   constructor(
     private storage: StorageService,
-    private todosService: TodosService,
     private semesterService: SemesterService
   ) {}
 
@@ -42,8 +38,7 @@ export class TopicsComponent implements OnInit, OnDestroy {
       this.topics = t;
       this.syncSemesterFolders();
     }));
-    this.subs.add(this.storage.sessions$.subscribe(s => (this.sessions = s)));
-    this.subs.add(this.todosService.todos$.subscribe(t => (this.todos = t)));
+    this.subs.add(this.storage.sessions$.subscribe(s => (this.sessions = s.filter(session => session.category !== 'work'))));
   }
 
   ngOnDestroy(): void { this.subs.unsubscribe(); }
@@ -59,11 +54,6 @@ export class TopicsComponent implements OnInit, OnDestroy {
   semesterSessionCount(label: string): number {
     const topicIds = this.topicIdsForSemester(label);
     return this.sessions.filter(session => session.topicId !== null && topicIds.has(session.topicId)).length;
-  }
-
-  semesterTodoCount(label: string): number {
-    const topicIds = this.topicIdsForSemester(label);
-    return this.todos.filter(todo => todo.topicId !== null && topicIds.has(todo.topicId)).length;
   }
 
   semesterTotalTime(label: string): string {
@@ -114,10 +104,6 @@ export class TopicsComponent implements OnInit, OnDestroy {
 
   sessionCount(topicId: string): number {
     return this.sessions.filter(s => s.topicId === topicId).length;
-  }
-
-  todoCount(topicId: string): number {
-    return this.todos.filter(t => t.topicId === topicId).length;
   }
 
   totalTime(topicId: string): string {

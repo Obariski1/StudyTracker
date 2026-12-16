@@ -1,9 +1,16 @@
 <div class="page-calendar">
 
+  <header class="workspace-page-header calendar-page-header">
+    <div>
+      <h1>Kalender<span>.</span></h1>
+    </div>
+    <div class="workspace-header-note">DEINE ZEIT <span>✳</span> IM BLICK</div>
+  </header>
+
   <!-- Header -->
   <div class="cal-header">
-    <button class="cal-nav-btn" (click)="prev()">‹</button>
-    <button class="cal-nav-btn" (click)="next()">›</button>
+    <button class="cal-nav-btn" (click)="prev()" title="Vorheriger Monat" aria-label="Vorheriger Monat">‹</button>
+    <button class="cal-nav-btn" (click)="next()" title="Nächster Monat" aria-label="Nächster Monat">›</button>
     <div class="cal-title">{{ calTitle }}</div>
     <button class="cal-today-btn" (click)="today()">Heute</button>
 
@@ -11,7 +18,7 @@
       <span class="filter-label">Filtern:</span>
       <button class="filter-chip" [class.active]="isFilterActive(null)" (click)="toggleFilter(null)">Alle</button>
       <button class="filter-chip"
-        *ngFor="let t of topics"
+        *ngFor="let t of recentTopics"
         [class.active]="isFilterActive(t.id)"
         [ngStyle]="topicFilterStyle(t)"
         (click)="toggleFilter(t.id)">
@@ -34,11 +41,7 @@
         (click)="selectDay(day)">
         <div class="day-top">
           <div class="day-num">{{ day.date.getDate() }}</div>
-          <div class="day-counts" *ngIf="day.todos.length || day.sessions.length">
-            <span class="day-count day-count-todo" *ngIf="day.todos.length">
-              <span class="day-count-number">{{ day.todos.length }}</span>
-              <span class="day-count-label">T</span>
-            </span>
+          <div class="day-counts" *ngIf="day.sessions.length">
             <span class="day-count day-count-session" *ngIf="day.sessions.length">
               <span class="day-count-number">{{ day.sessions.length }}</span>
               <span class="day-count-label">S</span>
@@ -50,20 +53,11 @@
             [style.background]="topicColor(s.topicId) + '22'"
             [style.color]="topicColor(s.topicId)">
             <span class="day-event-icon day-event-icon-session">A</span>
-            <span class="day-event-text">{{ topicName(s.topicId) }} · {{ formatHM(s.duration) }}</span>
+            <span class="day-event-text">{{ s.category === 'work' ? 'Arbeit' : s.category === 'lecture' ? (s.topicId ? 'Vorlesung · ' + topicName(s.topicId) : 'Vorlesung') : topicName(s.topicId) }} · {{ formatHM(s.duration) }}</span>
           </div>
         </ng-container>
-        <ng-container *ngFor="let t of day.todos.slice(0, 1)">
-          <div class="day-event"
-            [class.day-event-overdue]="isTodoOverdue(t)"
-            [style.background]="topicColor(t.topicId) + '1a'"
-            [style.color]="topicColor(t.topicId)">
-            <span class="day-event-icon day-event-icon-todo">{{ isTodoOverdue(t) ? '!' : 'T' }}</span>
-            <span class="day-event-text">{{ isTodoOverdue(t) ? '⚠ Todo' : 'Todo' }} · {{ t.title }}</span>
-          </div>
-        </ng-container>
-        <div class="day-more" *ngIf="day.sessions.length + day.todos.length > 2">
-          +{{ day.sessions.length + day.todos.length - 2 }} weitere
+        <div class="day-more" *ngIf="day.sessions.length > 1">
+          +{{ day.sessions.length - 1 }} weitere
         </div>
       </div>
     </div>
@@ -73,24 +67,8 @@
   <div class="session-panel">
     <div class="session-panel-title">{{ selectedDayTitle }}</div>
 
-    <div *ngIf="!selectedDay || (selectedDay.sessions.length === 0 && selectedDay.todos.length === 0)" class="no-sessions">
+    <div *ngIf="!selectedDay || selectedDay.sessions.length === 0" class="no-sessions">
       {{ selectedDay ? 'Keine Einträge an diesem Tag' : '' }}
-    </div>
-
-    <div class="session-panel-title" *ngIf="selectedDay?.todos?.length">Todos</div>
-    <div class="session-item" *ngFor="let t of selectedDay?.todos" [class.session-item-overdue]="isTodoOverdue(t)" (click)="editTodo(t)" style="cursor: pointer;">
-      <div class="session-color-bar" [style.background]="topicColor(t.topicId)"></div>
-      <div class="session-item-info">
-        <div class="session-item-topic">{{ t.title }}</div>
-        <div class="session-item-time" [class.overdue]="isTodoOverdue(t)">
-          Fällig am {{ t.dueDate }}
-          <span class="todo-overdue-chip" *ngIf="isTodoOverdue(t)"> · Fällig</span>
-          <span *ngIf="t.topicId"> · {{ topicName(t.topicId) }}</span>
-        </div>
-        <div class="session-item-note" *ngIf="t.description">{{ t.description }}</div>
-      </div>
-      <div class="session-item-dur">{{ t.completed ? 'Erledigt' : (isTodoOverdue(t) ? 'Fällig' : 'Offen') }}</div>
-      <button class="session-delete" (click)="deleteTodo(t.id); $event.stopPropagation()">✕</button>
     </div>
 
     <div class="session-panel-title" *ngIf="selectedDay?.sessions?.length">Sitzungen</div>
@@ -98,57 +76,13 @@
     <div class="session-item" *ngFor="let s of selectedDay?.sessions" (click)="editSession(s)" style="cursor: pointer;">
       <div class="session-color-bar" [style.background]="topicColor(s.topicId)"></div>
       <div class="session-item-info">
-        <div class="session-item-topic">{{ topicName(s.topicId) }}</div>
+        <div class="session-item-topic">{{ s.category === 'work' ? 'Arbeit' : s.category === 'lecture' ? (s.topicId ? 'Vorlesung · ' + topicName(s.topicId) : 'Vorlesung') : topicName(s.topicId) }}</div>
         <div class="session-item-time">{{ sessionTimeRange(s) }}</div>
         <div class="session-item-note" *ngIf="s.note">{{ s.note }}</div>
       </div>
       <div class="session-item-dur">{{ formatHM(s.duration) }}</div>
       <button class="session-delete" (click)="deleteSession(s.id); $event.stopPropagation()">✕</button>
     </div>
-  </div>
-
-  <!-- Edit Todo Modal -->
-  <div class="modal-overlay modal-overlay-form active-form-overlay" *ngIf="showEditTodoModal" (click)="closeEditTodoModal()"></div>
-  <div class="modal modal-form modal-form-floating" *ngIf="showEditTodoModal">
-    <div class="modal-header">
-      <h2 class="modal-title">Todo bearbeiten</h2>
-    </div>
-
-    <form style="padding: 20px;">
-      <div style="margin-bottom: 16px;">
-        <label class="form-label">Titel</label>
-        <input class="form-control" [(ngModel)]="editingTodoTitle" name="editingTodoTitle" required>
-      </div>
-
-      <div style="margin-bottom: 16px;">
-        <label class="form-label">Beschreibung</label>
-        <textarea class="form-control note-input" [(ngModel)]="editingTodoDescription" name="editingTodoDescription"></textarea>
-      </div>
-
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px;">
-        <div>
-          <label class="form-label">Fälligkeitsdatum</label>
-          <input class="form-control" type="date" [(ngModel)]="editingTodoDueDate" name="editingTodoDueDate" required>
-        </div>
-        <div>
-          <label class="form-label">Themen</label>
-          <select class="form-control" [(ngModel)]="editingTodoTopicId" name="editingTodoTopicId">
-            <option value=""></option>
-            <option *ngFor="let t of topics" [value]="t.id">{{ t.name }}</option>
-          </select>
-        </div>
-      </div>
-
-      <div style="margin-bottom: 16px; display: flex; align-items: center; gap: 10px;">
-        <input type="checkbox" [(ngModel)]="editingTodoCompleted" name="editingTodoCompleted" id="editingTodoCompleted" style="width: 18px; height: 18px;">
-        <label class="form-label" for="editingTodoCompleted" style="margin-bottom: 0;">Erledigt</label>
-      </div>
-
-      <div style="display: flex; gap: 10px;">
-        <button type="button" class="btn btn-add" (click)="saveTodoEdit()" style="flex: 1;">Speichern</button>
-        <button type="button" class="btn btn-cancel" (click)="closeEditTodoModal()" style="flex: 1;">Abbrechen</button>
-      </div>
-    </form>
   </div>
 
   <!-- Edit Session Modal -->
@@ -160,8 +94,13 @@
 
     <form style="padding: 20px;">
       <div style="margin-bottom: 16px;">
-        <label class="form-label">Datum</label>
-        <input class="form-control" type="date" [(ngModel)]="editingSessionDate" name="editingSessionDate" required>
+        <label class="form-label">Startdatum</label>
+        <input class="form-control" type="date" [ngModel]="editingSessionDate" (ngModelChange)="changeEditingSessionDate($event)" name="editingSessionDate" required>
+      </div>
+
+      <div style="margin-bottom: 16px;">
+        <label class="form-label" for="calendarEndDate">Enddatum</label>
+        <input id="calendarEndDate" class="form-control" type="date" [(ngModel)]="editingSessionEndDate" name="editingSessionEndDate" required>
       </div>
 
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px;">
@@ -176,6 +115,15 @@
       </div>
 
       <div style="margin-bottom: 16px;">
+        <label class="form-label" for="calendarSessionCategory">Art</label>
+        <select id="calendarSessionCategory" class="form-control" [(ngModel)]="editingSessionCategory" name="editingSessionCategory">
+          <option value="study">Studium</option>
+          <option *ngIf="editingAllowsLegacyLecture" value="lecture" [disabled]="!storage.sessionCategoriesAvailable || ((storage.isLoading$ | async) ?? true)">Vorlesung</option>
+          <option value="work" [disabled]="!storage.sessionCategoriesAvailable || ((storage.isLoading$ | async) ?? true)">Arbeit</option>
+        </select>
+      </div>
+
+      <div style="margin-bottom: 16px;" *ngIf="editingSessionCategory !== 'work'">
         <label class="form-label">Themen</label>
         <select class="form-control" [(ngModel)]="editingSessionTopicId" name="editingSessionTopicId">
           <option value=""></option>
@@ -188,9 +136,10 @@
         <textarea class="form-control note-input" [(ngModel)]="editingSessionNote" name="editingSessionNote"></textarea>
       </div>
 
+      <p *ngIf="editingSessionError" class="entry-validation" role="alert">{{ editingSessionError }}</p>
       <div style="display: flex; gap: 10px;">
-        <button type="button" class="btn btn-add" (click)="saveSessionEdit()" style="flex: 1;">Speichern</button>
-        <button type="button" class="btn btn-cancel" (click)="closeEditSessionModal()" style="flex: 1;">Abbrechen</button>
+        <button type="button" class="btn btn-add" (click)="saveSessionEdit()" [disabled]="savingSessionEdit" style="flex: 1;">Speichern</button>
+        <button type="button" class="btn btn-cancel" (click)="closeEditSessionModal()" [disabled]="savingSessionEdit" style="flex: 1;">Abbrechen</button>
       </div>
     </form>
   </div>
@@ -203,7 +152,7 @@
     </div>
     <div style="padding: 20px;">
       <p style="font-size: 14px; color: var(--text); margin-bottom: 20px;">
-        {{ deleteConfirmType === 'session' ? 'Willst du diese Sitzung wirklich löschen?' : 'Willst du diesen Todo wirklich löschen?' }}
+        Willst du diese Sitzung wirklich löschen?
       </p>
       <div style="display: flex; gap: 10px;">
         <button class="btn btn-add" (click)="confirmDelete()" style="flex: 1;">Ja, löschen</button>

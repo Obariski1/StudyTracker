@@ -14,6 +14,7 @@ import { TopicGroup } from '../../../services/semester.service';
         class="topic-select-trigger form-control"
         [class.placeholder]="!value"
         [disabled]="disabled"
+        [attr.aria-label]="selectedTopicName ? ariaLabel + ': ' + selectedTopicName : ariaLabel"
         (click)="toggleOpen($event)">
         <span>{{ selectedTopicName || placeholder }}</span>
         <span class="topic-select-arrow" [class.open]="open">▾</span>
@@ -141,6 +142,7 @@ export class TopicSelectComponent {
   @Input() value = '';
   @Input() disabled = false;
   @Input() placeholder = '';
+  @Input() ariaLabel = 'Thema';
 
   @Output() valueChange = new EventEmitter<string>();
 

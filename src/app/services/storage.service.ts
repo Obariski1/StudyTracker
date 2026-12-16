@@ -128,6 +128,10 @@ export class StorageService {
     return this._sessions$.value;
   }
 
+  get sessionCategoriesAvailable(): boolean {
+    return this.supabase.sessionCategoriesAvailable;
+  }
+
   async saveSession(session: StudySession): Promise<void> {
     try {
       // Optimistic update: add locally immediately
@@ -145,6 +149,7 @@ export class StorageService {
       console.error('Failed to save session:', error);
       // Reload to revert optimistic update on error
       await this.loadSessions();
+      throw error;
     }
   }
 
@@ -170,6 +175,7 @@ export class StorageService {
       console.error('Failed to update session:', error);
       // Reload to revert optimistic update on error
       await this.loadSessions();
+      throw error;
     }
   }
 

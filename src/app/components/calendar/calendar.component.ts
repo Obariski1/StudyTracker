@@ -1,19 +1,16 @@
-import { Component, OnInit, OnDestroy } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Subscription } from 'rxjs';
 import { StorageService } from '../../services/storage.service';
-import { TodosService } from '../../services/todos.service';
 import { Topic } from '../../models/topic.model';
-import { StudySession } from '../../models/session.model';
-import { Todo } from '../../models/todo.model';
+import { SessionCategory, StudySession } from '../../models/session.model';
 
 export interface CalDay {
   date: Date;
   otherMonth: boolean;
   isToday: boolean;
   sessions: StudySession[];
-  todos: Todo[];
 }
 
 @Component({
@@ -26,7 +23,6 @@ export class CalendarComponent implements OnInit, OnDestroy {
   calDate = new Date();
   topics: Topic[] = [];
   allSessions: StudySession[] = [];
-  allTodos: Todo[] = [];
   activeFilters = new Set<string>();
   days: CalDay[] = [];
   selectedDay: CalDay | null = null;
@@ -35,42 +31,31 @@ export class CalendarComponent implements OnInit, OnDestroy {
   // Delete confirmation modal
   showDeleteConfirm = false;
   deleteConfirmId: string | null = null;
-  deleteConfirmType: 'session' | 'todo' | null = null;
 
   // Session editing modal
   showEditSessionModal = false;
   editingSessionId: string | null = null;
   editingSessionDate = '';
+  editingSessionEndDate = '';
   editingSessionStartTime = '';
   editingSessionEndTime = '';
   editingSessionTopicId = '';
+  editingSessionCategory: SessionCategory = 'study';
+  editingAllowsLegacyLecture = false;
   editingSessionNote = '';
-
-  // Todo editing modal
-  showEditTodoModal = false;
-  editingTodoId: string | null = null;
-  editingTodoTitle = '';
-  editingTodoDescription = '';
-  editingTodoDueDate = '';
-  editingTodoTopicId = '';
-  editingTodoCompleted = false;
+  savingSessionEdit = false;
+  editingSessionError = '';
 
   private subs = new Subscription();
   private readonly appLocale = 'de-CH';
   private readonly appTimeZone = 'Europe/Berlin';
   private readonly sessionDriftToleranceMs = 2 * 60 * 1000;
 
-  constructor(
-    private storage: StorageService,
-    private todosService: TodosService
-  ) {}
+  constructor(public storage: StorageService, private cdr: ChangeDetectorRef) {}
 
   ngOnInit(): void {
-    this.todosService.loadTodos();
-
-    this.subs.add(this.storage.topics$.subscribe(t => { this.topics = t; this.buildGrid(); }));
-    this.subs.add(this.storage.sessions$.subscribe(s => { this.allSessions = s; this.buildGrid(); }));
-    this.subs.add(this.todosService.todos$.subscribe(t => { this.allTodos = t; this.buildGrid(); }));
+    this.subs.add(this.storage.topics$.subscribe(t => { this.topics = t; this.buildGrid(); this.cdr.markForCheck(); }));
+    this.subs.add(this.storage.sessions$.subscribe(s => { this.allSessions = s; this.buildGrid(); this.cdr.markForCheck(); }));
   }
 
   ngOnDestroy(): void { this.subs.unsubscribe(); }
@@ -81,6 +66,20 @@ export class CalendarComponent implements OnInit, OnDestroy {
       year: 'numeric',
       timeZone: this.appTimeZone,
     });
+  }
+
+  get recentTopics(): Topic[] {
+    const now = new Date();
+    const startOfWindow = new Date(now);
+    startOfWindow.setHours(0, 0, 0, 0);
+    startOfWindow.setDate(startOfWindow.getDate() - 6);
+    const recentTopicIds = new Set(this.allSessions
+      .filter(session => {
+        const start = new Date(session.start).getTime();
+        return session.topicId !== null && start >= startOfWindow.getTime() && start <= now.getTime();
+      })
+      .map(session => session.topicId));
+    return this.topics.filter(topic => recentTopicIds.has(topic.id));
   }
 
   prev(): void { this.calDate = new Date(this.calDate.getFullYear(), this.calDate.getMonth() - 1, 1); this.buildGrid(); }
@@ -116,31 +115,29 @@ export class CalendarComponent implements OnInit, OnDestroy {
     return this.allSessions.filter(s => s.topicId && this.activeFilters.has(s.topicId));
   }
 
-  private filteredTodos(): Todo[] {
-    if (this.activeFilters.size === 0) return this.allTodos;
-    return this.allTodos.filter(t => t.topicId && this.activeFilters.has(t.topicId));
-  }
-
   private buildGrid(): void {
+    const availableTopicIds = new Set(this.recentTopics.map(topic => topic.id));
+    for (const id of this.activeFilters) {
+      if (!availableTopicIds.has(id)) this.activeFilters.delete(id);
+    }
     const y = this.calDate.getFullYear(), m = this.calDate.getMonth();
     const first = new Date(y, m, 1);
     const last = new Date(y, m + 1, 0);
     const offset = (first.getDay() + 6) % 7;
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const sessions = this.filteredSessions();
-    const todos = this.filteredTodos();
 
     const cells: CalDay[] = [];
     for (let i = 0; i < offset; i++) {
       const d = new Date(y, m, 1 - (offset - i));
-      cells.push(this.makeDay(d, true, today, sessions, todos));
+      cells.push(this.makeDay(d, true, today, sessions));
     }
     for (let d = 1; d <= last.getDate(); d++) {
-      cells.push(this.makeDay(new Date(y, m, d), false, today, sessions, todos));
+      cells.push(this.makeDay(new Date(y, m, d), false, today, sessions));
     }
     while (cells.length % 7 !== 0) {
       const d = new Date(y, m + 1, cells.length - last.getDate() - offset + 1);
-      cells.push(this.makeDay(d, true, today, sessions, todos));
+      cells.push(this.makeDay(d, true, today, sessions));
     }
     this.days = cells;
 
@@ -154,12 +151,9 @@ export class CalendarComponent implements OnInit, OnDestroy {
     date: Date,
     otherMonth: boolean,
     today: Date,
-    sessions: StudySession[],
-    todos: Todo[]
+    sessions: StudySession[]
   ): CalDay {
     date.setHours(0, 0, 0, 0);
-    // Use local timezone, not UTC conversion
-    const dayIso = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
     return {
       date,
@@ -169,7 +163,6 @@ export class CalendarComponent implements OnInit, OnDestroy {
         const sd = new Date(s.start); sd.setHours(0, 0, 0, 0);
         return sd.getTime() === date.getTime();
       }),
-      todos: todos.filter(t => t.dueDate === dayIso),
     };
   }
 
@@ -185,11 +178,6 @@ export class CalendarComponent implements OnInit, OnDestroy {
 
   topicName(id: string | null): string {
     return this.topics.find(t => t.id === id)?.name ?? 'No topic';
-  }
-
-  isTodoOverdue(todo: Todo): boolean {
-    if (todo.completed || !todo.dueDate) return false;
-    return todo.dueDate < this.getTodayIso();
   }
 
   formatHM(secs: number): string {
@@ -243,44 +231,24 @@ export class CalendarComponent implements OnInit, OnDestroy {
 
   deleteSession(id: string): void {
     this.deleteConfirmId = id;
-    this.deleteConfirmType = 'session';
-    this.showDeleteConfirm = true;
-  }
-
-  deleteTodo(id: string): void {
-    this.deleteConfirmId = id;
-    this.deleteConfirmType = 'todo';
     this.showDeleteConfirm = true;
   }
 
   async confirmDelete(): Promise<void> {
-    if (!this.deleteConfirmId || !this.deleteConfirmType) return;
+    if (!this.deleteConfirmId) return;
 
     const deletingId = this.deleteConfirmId;
-    const deletingType = this.deleteConfirmType;
     const selectedDayTime = this.selectedDay?.date.getTime() ?? null;
 
-    // Optimistic calendar update so deletion is visible immediately.
-    if (deletingType === 'session') {
-      this.allSessions = this.allSessions.filter(s => s.id !== deletingId);
-    } else {
-      this.allTodos = this.allTodos.filter(t => t.id !== deletingId);
-    }
+    this.allSessions = this.allSessions.filter(s => s.id !== deletingId);
     this.buildGrid();
     this.restoreSelectedDay(selectedDayTime);
     this.cancelDelete();
 
     try {
-      if (deletingType === 'session') {
-        await this.storage.deleteSession(deletingId);
-      } else {
-        await this.todosService.deleteTodo(deletingId);
-      }
+      await this.storage.deleteSession(deletingId);
     } catch (error) {
       console.error('Delete failed in calendar:', error);
-      if (deletingType === 'todo') {
-        await this.todosService.loadTodos();
-      }
     }
   }
 
@@ -296,7 +264,6 @@ export class CalendarComponent implements OnInit, OnDestroy {
   cancelDelete(): void {
     this.showDeleteConfirm = false;
     this.deleteConfirmId = null;
-    this.deleteConfirmType = null;
   }
 
   editSession(session: StudySession): void {
@@ -305,73 +272,68 @@ export class CalendarComponent implements OnInit, OnDestroy {
 
     this.editingSessionId = session.id;
     this.editingSessionDate = this.getLocalDateString(startDate);
+    this.editingSessionEndDate = this.getLocalDateString(endDate);
     this.editingSessionStartTime = this.formatTimeInput(startDate);
     this.editingSessionEndTime = this.formatTimeInput(endDate);
     this.editingSessionTopicId = session.topicId || '';
+    this.editingSessionCategory = session.category ?? 'study';
+    this.editingAllowsLegacyLecture = session.category === 'lecture';
     this.editingSessionNote = session.note || '';
+    this.editingSessionError = '';
     this.showEditSessionModal = true;
   }
 
   closeEditSessionModal(): void {
+    if (this.savingSessionEdit) return;
     this.showEditSessionModal = false;
     this.editingSessionId = null;
   }
 
+  changeEditingSessionDate(date: string): void {
+    if (!this.editingSessionEndDate || this.editingSessionEndDate === this.editingSessionDate) this.editingSessionEndDate = date;
+    this.editingSessionDate = date;
+  }
+
   async saveSessionEdit(): Promise<void> {
-    if (!this.editingSessionId || !this.editingSessionStartTime || !this.editingSessionEndTime) return;
+    if (this.savingSessionEdit || !this.editingSessionId || !this.editingSessionStartTime || !this.editingSessionEndTime) return;
+    if (this.editingSessionCategory !== 'study' && !this.storage.sessionCategoriesAvailable) return;
 
     const [year, month, day] = this.editingSessionDate.split('-').map(part => Number(part));
+    const [endYear, endMonth, endDay] = (this.editingSessionEndDate || this.editingSessionDate).split('-').map(part => Number(part));
     const [startHour, startMin] = this.editingSessionStartTime.split(':').map(Number);
     const [endHour, endMin] = this.editingSessionEndTime.split(':').map(Number);
 
     const startDate = new Date(year, month - 1, day, startHour, startMin, 0, 0);
-    const endDate = new Date(year, month - 1, day, endHour, endMin, 0, 0);
+    const endDate = new Date(endYear, endMonth - 1, endDay, endHour, endMin, 0, 0);
     const durationSeconds = Math.round((endDate.getTime() - startDate.getTime()) / 1000);
 
-    if (durationSeconds <= 0) return;
+    if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) return;
 
     const updates: Partial<StudySession> = {
       start: startDate.toISOString(),
       end: endDate.toISOString(),
       duration: durationSeconds,
-      topicId: this.editingSessionTopicId || null,
+      topicId: this.editingSessionCategory === 'work' ? null : this.editingSessionTopicId || null,
+      category: this.editingSessionCategory,
       note: this.editingSessionNote,
     };
 
     const editingSessionId = this.editingSessionId;
-    this.closeEditSessionModal();
-    await this.storage.updateSession(editingSessionId, updates);
-  }
-
-  editTodo(todo: Todo): void {
-    this.editingTodoId = todo.id;
-    this.editingTodoTitle = todo.title;
-    this.editingTodoDescription = todo.description || '';
-    this.editingTodoDueDate = todo.dueDate;
-    this.editingTodoTopicId = todo.topicId || '';
-    this.editingTodoCompleted = todo.completed;
-    this.showEditTodoModal = true;
-  }
-
-  closeEditTodoModal(): void {
-    this.showEditTodoModal = false;
-    this.editingTodoId = null;
-  }
-
-  async saveTodoEdit(): Promise<void> {
-    if (!this.editingTodoId || !this.editingTodoTitle.trim() || !this.editingTodoDueDate) return;
-
-    const updates: Partial<Todo> = {
-      title: this.editingTodoTitle.trim(),
-      description: this.editingTodoDescription.trim(),
-      dueDate: this.editingTodoDueDate,
-      topicId: this.editingTodoTopicId || null,
-      completed: this.editingTodoCompleted,
-    };
-
-    const editingTodoId = this.editingTodoId;
-    this.closeEditTodoModal();
-    await this.todosService.updateTodo(editingTodoId, updates);
+    this.savingSessionEdit = true;
+    this.editingSessionError = '';
+    try {
+      await this.storage.updateSession(editingSessionId, updates);
+      this.savingSessionEdit = false;
+      this.closeEditSessionModal();
+    } catch (error) {
+      console.error('Error updating session:', error);
+      this.editingSessionError = updates.category === 'lecture' && typeof error === 'object' && error !== null && 'code' in error && error.code === '23514'
+        ? 'Bitte zuerst die Supabase-Migration für Vorlesungen ausführen.'
+        : 'Die Sitzung konnte nicht gespeichert werden. Bitte versuche es erneut.';
+    } finally {
+      this.savingSessionEdit = false;
+      this.cdr.markForCheck();
+    }
   }
 
   private formatTimeInput(date: Date): string {
@@ -384,7 +346,4 @@ export class CalendarComponent implements OnInit, OnDestroy {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   }
 
-  private getTodayIso(): string {
-    return new Date().toLocaleDateString('sv-SE', { timeZone: this.appTimeZone });
-  }
 }

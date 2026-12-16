@@ -1,18 +1,15 @@
-import { ChangeDetectorRef, Component, OnInit, OnDestroy, ViewRef } from '@angular/core';
+import { ChangeDetectorRef, Component, ElementRef, OnInit, OnDestroy, ViewChild, ViewRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
 import { Subscription } from 'rxjs';
 import { TimerService } from '../../services/timer.service';
 import { StorageService } from '../../services/storage.service';
-import { TodosService } from '../../services/todos.service';
 import { SemesterService, TopicGroup } from '../../services/semester.service';
 import { Topic } from '../../models/topic.model';
-import { StudySession } from '../../models/session.model';
-import { Todo } from '../../models/todo.model';
+import { SessionCategory, StudySession } from '../../models/session.model';
 import { TopicSelectComponent } from '../shared/topic-select/topic-select.component';
 
-interface DayBar { label: string; secsLearning: number; secsLecture: number; isToday: boolean; dateIso: string; }
+interface DayBar { label: string; secsLearning: number; secsLecture: number; secsWork: number; isToday: boolean; dateIso: string; }
 
 @Component({
   selector: 'app-main',
@@ -21,6 +18,11 @@ interface DayBar { label: string; secsLearning: number; secsLecture: number; isT
   templateUrl: './main.component.html',
 })
 export class MainComponent implements OnInit, OnDestroy {
+  @ViewChild('entryTrigger') private entryTrigger?: ElementRef<HTMLButtonElement>;
+  @ViewChild('entryDate') set entryDate(element: ElementRef<HTMLInputElement> | undefined) {
+    if (element && this.showSessionModal) element.nativeElement.focus();
+  }
+
   private readonly fullscreenBodyClass = 'timer-fullscreen-active';
   private readonly appLocale = 'de-CH';
   private readonly appTimeZone = 'Europe/Berlin';
@@ -30,11 +32,19 @@ export class MainComponent implements OnInit, OnDestroy {
   seconds = 0;
   running = false;
   selectedTopicId = '';
+  private selectedStudyTopicId = '';
+  private selectedLectureTopicId = '';
+  studyTopicType: 'topic' | 'lecture' = 'topic';
+  selectedCategory: 'study' | 'work' = 'study';
   note = '';
   mode: 'stopwatch' | 'timer' = 'stopwatch';
   timerHours = 0;
   timerMinutes = 25;
   timerFullscreen = false;
+  savingWork = false;
+  workEntryError = '';
+  private studyTimerHours = 0;
+  private studyTimerMinutes = 25;
 
   // Session logging modal
   showSessionModal = false;
@@ -43,25 +53,37 @@ export class MainComponent implements OnInit, OnDestroy {
   loggedSessionDate = '';
   loggedSessionStartTime = '';
   loggedSessionEndTime = '';
+  loggedTimeMode: 'range' | 'duration' = 'duration';
+  loggedDurationHours = 0;
+  loggedDurationMinutes = 25;
   loggedSessionTopicId = '';
+  loggedStudyTopicType: 'topic' | 'lecture' = 'topic';
+  private loggedStudyTopicId = '';
+  private loggedLectureTopicId = '';
+  loggedSessionCategory: SessionCategory = 'study';
   loggedSessionNote = '';
+  savingLoggedSession = false;
+  loggedSessionError = '';
 
   // Session editing modal
   showEditSessionModal = false;
   editingSessionId: string | null = null;
   editingSessionDate = '';
+  editingSessionEndDate = '';
   editingSessionStartTime = '';
   editingSessionEndTime = '';
   editingSessionTopicId = '';
+  editingSessionCategory: SessionCategory = 'study';
+  editingAllowsLegacyLecture = false;
   editingSessionNote = '';
+  savingSessionEdit = false;
+  editingSessionError = '';
 
   // Data
   topics: Topic[] = [];
   currentSemesterTopics: Topic[] = [];
   otherSemesterTopicGroups: TopicGroup[] = [];
   recentSessions: StudySession[] = [];
-  todaysTodos: Todo[] = [];
-  todaysCompletedTodos: Todo[] = [];
   weekBars: DayBar[] = [];
   selectedWeekOffset = 0;
   selectedWeekLabel = '';
@@ -70,30 +92,35 @@ export class MainComponent implements OnInit, OnDestroy {
   statTotal = '0m';
   statAverage = '0m';
   statLectureTotal = '0m';
+  statWorkTotal = '0m';
   statWeeklyAverage = '0h 0min';
+  statCombinedTotal = '0h 0m';
+  hasWeeklyWork = false;
 
   private subs = new Subscription();
 
   constructor(
     public timer: TimerService,
     public storage: StorageService,
-    public todosService: TodosService,
     private semesterService: SemesterService,
-    private router: Router,
     private cdr: ChangeDetectorRef
   ) {}
 
   ngOnInit(): void {
-    this.todosService.loadTodos();
-
     this.subs.add(this.timer.seconds$.subscribe(s => (this.seconds = s)));
     this.subs.add(this.timer.running$.subscribe(r => (this.running = r)));
     this.subs.add(this.timer.mode$.subscribe(m => (this.mode = m)));
+    if (this.timer.runningCategory === 'work') {
+      this.selectedCategory = 'work';
+      this.timerHours = Math.floor(this.timer.configuredSeconds / 3600);
+      this.timerMinutes = Math.floor((this.timer.configuredSeconds % 3600) / 60);
+    }
     this.subs.add(this.storage.topics$.subscribe(t => {
       this.topics = t;
       const { current, otherGroups } = this.semesterService.splitTopicsByCurrentSemester(t);
       this.currentSemesterTopics = current;
       this.otherSemesterTopicGroups = otherGroups;
+      this.refreshStats();
       console.log('Main: Topics updated:', t);
       this.scheduleViewUpdate();
     }));
@@ -102,23 +129,8 @@ export class MainComponent implements OnInit, OnDestroy {
       this.refreshStats();
       this.scheduleViewUpdate();
     }));
-    this.subs.add(this.todosService.todos$.subscribe(todos => {
-      this.updateTodaysTodos(todos);
-      this.scheduleViewUpdate();
-    }));
     this.refreshStats();
     this.scheduleViewUpdate();
-  }
-
-  private updateTodaysTodos(todos: Todo[]): void {
-    const today = this.getTodayDate();
-    this.todaysTodos = todos.filter(t => t.dueDate === today && !t.completed);
-    this.todaysCompletedTodos = todos.filter(t => t.dueDate === today && t.completed);
-    this.scheduleViewUpdate();
-  }
-
-  private getTodayDate(): string {
-    return new Date().toLocaleDateString('sv-SE', { timeZone: this.appTimeZone });
   }
 
   ngOnDestroy(): void {
@@ -127,7 +139,90 @@ export class MainComponent implements OnInit, OnDestroy {
   }
 
   toggleMode(): void {
+    if (this.selectedCategory !== 'study') return;
     this.timer.setMode(this.mode === 'stopwatch' ? 'timer' : 'stopwatch');
+  }
+
+  changeCategory(category: 'study' | 'work'): void {
+    if (this.running || this.savingWork || category === this.selectedCategory) return;
+
+    if (category !== 'study') {
+      if (this.selectedCategory === 'study') {
+        this.studyTimerHours = this.timerHours;
+        this.studyTimerMinutes = this.timerMinutes;
+      }
+      this.selectedCategory = category;
+      this.selectWorkDuration(this.recentWorkDurations[0] ?? 360);
+    } else {
+      this.selectedCategory = category;
+      this.timerHours = this.studyTimerHours;
+      this.timerMinutes = this.studyTimerMinutes;
+    }
+    this.workEntryError = '';
+  }
+
+  get recentWorkDurations(): number[] {
+    return this.getRecentDurations(session => session.category === 'work');
+  }
+
+  changeStudyTopicType(type: 'topic' | 'lecture'): void {
+    if (this.running || type === this.studyTopicType) return;
+    if (this.studyTopicType === 'lecture') this.selectedLectureTopicId = this.selectedTopicId;
+    else this.selectedStudyTopicId = this.selectedTopicId;
+    this.studyTopicType = type;
+    this.selectedTopicId = type === 'lecture' ? this.selectedLectureTopicId : this.selectedStudyTopicId;
+  }
+
+  get timerCurrentTopics(): Topic[] {
+    return this.currentTopicsForType(this.studyTopicType);
+  }
+
+  get timerOtherGroups(): TopicGroup[] {
+    return this.otherGroupsForType(this.studyTopicType);
+  }
+
+  get loggedCurrentTopics(): Topic[] {
+    return this.currentTopicsForType(this.loggedStudyTopicType);
+  }
+
+  get loggedOtherGroups(): TopicGroup[] {
+    return this.otherGroupsForType(this.loggedStudyTopicType);
+  }
+
+  private currentTopicsForType(type: 'topic' | 'lecture'): Topic[] {
+    return this.currentSemesterTopics.filter(topic => !!topic.isLectureType === (type === 'lecture'));
+  }
+
+  private otherGroupsForType(type: 'topic' | 'lecture'): TopicGroup[] {
+    return this.otherSemesterTopicGroups
+      .map(group => ({ ...group, topics: group.topics.filter(topic => !!topic.isLectureType === (type === 'lecture')) }))
+      .filter(group => group.topics.length > 0);
+  }
+
+  get validLectureTopic(): boolean {
+    return this.studyTopicType !== 'lecture' || this.topics.some(topic => topic.id === this.selectedTopicId && topic.isLectureType);
+  }
+
+  private getRecentDurations(matches: (session: StudySession) => boolean): number[] {
+    const sessions = this.storage.getSessions()
+      .filter(session => matches(session) && session.duration > 0)
+      .slice()
+      .sort((first, second) => new Date(second.end).getTime() - new Date(first.end).getTime());
+    const durations = sessions.map(session => Math.round(session.duration / 60))
+      .filter(minutes => minutes > 0 && minutes <= 5999);
+    return [...new Set(durations)].slice(0, 3);
+  }
+
+  selectWorkDuration(minutes: number): void {
+    if (this.running) return;
+    this.timerHours = Math.floor(minutes / 60);
+    this.timerMinutes = minutes % 60;
+  }
+
+  get validTimerDuration(): boolean {
+    return Number.isInteger(this.timerHours) && this.timerHours >= 0 && this.timerHours <= 99 &&
+      Number.isInteger(this.timerMinutes) && this.timerMinutes >= 0 && this.timerMinutes <= 59 &&
+      this.timerHours * 60 + this.timerMinutes > 0;
   }
 
   toggleTimerMinimized(): void {
@@ -152,17 +247,51 @@ export class MainComponent implements OnInit, OnDestroy {
   }
 
   start(): void {
+    if (this.selectedCategory !== 'study' || !this.validLectureTopic) return;
     if (this.mode === 'timer') {
+      if (!this.validTimerDuration) return;
       const totalSeconds = this.timerHours * 3600 + this.timerMinutes * 60;
       this.timer.setInitialSeconds(totalSeconds);
     }
-    this.timer.start(this.selectedTopicId || null, this.note);
+    this.timer.start(this.selectedTopicId || null, this.note, 'study');
+  }
+
+  async logDurationEntry(): Promise<void> {
+    if (this.selectedCategory === 'study' || this.running || this.savingWork ||
+        !this.storage.sessionCategoriesAvailable || !this.validTimerDuration) return;
+
+    const duration = this.timerHours * 3600 + this.timerMinutes * 60;
+    const end = Date.now();
+    const session: StudySession = {
+      id: end.toString(),
+      category: 'work',
+      topicId: null,
+      note: this.note,
+      start: new Date(end - duration * 1000).toISOString(),
+      end: new Date(end).toISOString(),
+      duration,
+    };
+
+    this.savingWork = true;
+    this.workEntryError = '';
+    try {
+      await this.storage.saveSession(session);
+      this.note = '';
+    } catch (error) {
+      console.error('Error logging session:', error);
+      this.workEntryError = 'Die Arbeitszeit konnte nicht gespeichert werden. Bitte versuche es erneut.';
+    } finally {
+      this.savingWork = false;
+      this.scheduleViewUpdate();
+    }
   }
 
   stop(): void {
     this.timer.stop();
     this.note = '';
     this.selectedTopicId = '';
+    if (this.studyTopicType === 'lecture') this.selectedLectureTopicId = '';
+    else this.selectedStudyTopicId = '';
   }
 
   reset(): void {
@@ -191,46 +320,122 @@ export class MainComponent implements OnInit, OnDestroy {
     // Set default times (e.g., 13:00 to 13:25)
     this.loggedSessionStartTime = '13:00';
     this.loggedSessionEndTime = '13:25';
-    this.loggedSessionTopicId = '';
+    this.loggedTimeMode = 'duration';
+    this.loggedDurationHours = 0;
+    this.loggedDurationMinutes = 25;
+    this.loggedStudyTopicType = this.selectedCategory === 'study' ? this.studyTopicType : 'topic';
+    this.loggedSessionTopicId = this.selectedCategory === 'study' && this.studyTopicType === 'lecture' ? this.selectedTopicId : '';
+    this.loggedStudyTopicId = '';
+    this.loggedLectureTopicId = this.loggedSessionTopicId;
+    this.loggedSessionCategory = this.selectedCategory;
     this.loggedSessionNote = '';
+    this.loggedSessionError = '';
     this.showSessionModal = true;
   }
 
   closeSessionModal(): void {
+    if (this.savingLoggedSession) return;
+    const wasOpen = this.showSessionModal;
     this.showSessionModal = false;
+    if (wasOpen) this.entryTrigger?.nativeElement.focus();
+  }
+
+  changeLoggedStudyTopicType(type: 'topic' | 'lecture'): void {
+    if (this.savingLoggedSession || type === this.loggedStudyTopicType) return;
+    if (this.loggedStudyTopicType === 'lecture') this.loggedLectureTopicId = this.loggedSessionTopicId;
+    else this.loggedStudyTopicId = this.loggedSessionTopicId;
+    this.loggedStudyTopicType = type;
+    this.loggedSessionTopicId = type === 'lecture' ? this.loggedLectureTopicId : this.loggedStudyTopicId;
+  }
+
+  get validLoggedLectureTopic(): boolean {
+    return this.loggedSessionCategory !== 'study' || this.loggedStudyTopicType !== 'lecture' ||
+      this.topics.some(topic => topic.id === this.loggedSessionTopicId && topic.isLectureType);
+  }
+
+  trapEntryDialogFocus(event: Event): void {
+    const keyboardEvent = event as KeyboardEvent;
+    const dialog = event.currentTarget as HTMLElement;
+    const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )).filter(element => element.getClientRects().length > 0);
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (keyboardEvent.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last?.focus();
+    } else if (!keyboardEvent.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first?.focus();
+    }
+  }
+
+  get validLoggedSessionTime(): boolean {
+    if (!this.loggedSessionStartTime) return false;
+    if (this.loggedTimeMode === 'range') {
+      return !!this.loggedSessionEndTime && this.loggedSessionEndTime > this.loggedSessionStartTime;
+    }
+    return Number.isInteger(this.loggedDurationHours) && this.loggedDurationHours >= 0 && this.loggedDurationHours <= 99 &&
+      Number.isInteger(this.loggedDurationMinutes) && this.loggedDurationMinutes >= 0 && this.loggedDurationMinutes <= 59 &&
+      this.loggedDurationHours * 60 + this.loggedDurationMinutes > 0;
+  }
+
+  get loggedDurationEndLabel(): string {
+    if (!this.validLoggedSessionTime || this.loggedTimeMode !== 'duration') return '';
+    const selectedDate = this.loggedSessionDate || this.getLocalDateString(new Date());
+    const [year, month, day] = selectedDate.split('-').map(Number);
+    const [hours, minutes] = this.loggedSessionStartTime.split(':').map(Number);
+    const start = new Date(year, month - 1, day, hours, minutes);
+    const end = new Date(start.getTime() + (this.loggedDurationHours * 60 + this.loggedDurationMinutes) * 60000);
+    if (!Number.isFinite(end.getTime())) return '';
+    const dateSuffix = this.getLocalDateString(start) === this.getLocalDateString(end)
+      ? '' : ` · ${end.toLocaleDateString(this.appLocale)}`;
+    return `${this.formatTimeInput(end)}${dateSuffix}`;
   }
 
   async logSession(): Promise<void> {
-    if (!this.loggedSessionStartTime || !this.loggedSessionEndTime) return;
+    if (this.savingLoggedSession || !this.validLoggedSessionTime || !this.validLoggedLectureTopic) return;
+    if (this.loggedSessionCategory !== 'study' && !this.storage.sessionCategoriesAvailable) return;
 
     const selectedDate = this.loggedSessionDate || this.getLocalDateString(new Date());
     const [year, month, day] = selectedDate.split('-').map(part => Number(part));
     
     // Parse start and end times (HH:MM format)
     const [startHour, startMin] = this.loggedSessionStartTime.split(':').map(Number);
-    const [endHour, endMin] = this.loggedSessionEndTime.split(':').map(Number);
-    
     const startDate = new Date(year, month - 1, day, startHour, startMin, 0, 0);
-    const endDate = new Date(year, month - 1, day, endHour, endMin, 0, 0);
+    const [endHour, endMin] = this.loggedSessionEndTime.split(':').map(Number);
+    const endDate = this.loggedTimeMode === 'duration'
+      ? new Date(startDate.getTime() + (this.loggedDurationHours * 60 + this.loggedDurationMinutes) * 60000)
+      : new Date(year, month - 1, day, endHour, endMin, 0, 0);
     
     const durationSeconds = Math.round((endDate.getTime() - startDate.getTime()) / 1000);
+
+    if (durationSeconds <= 0) return;
     
     const session: StudySession = {
       id: Date.now().toString(),
-      topicId: this.loggedSessionTopicId || null,
+      topicId: this.loggedSessionCategory === 'work' ? null : this.loggedSessionTopicId || null,
+      category: this.loggedSessionCategory,
       note: this.loggedSessionNote,
       start: startDate.toISOString(),
       end: endDate.toISOString(),
       duration: durationSeconds,
     };
 
-    // Close immediately after clicking "Sitzung eintragen".
-    this.closeSessionModal();
-
+    this.savingLoggedSession = true;
+    this.loggedSessionError = '';
     try {
       await this.storage.saveSession(session);
+      this.savingLoggedSession = false;
+      this.closeSessionModal();
     } catch (error) {
       console.error('Error logging session:', error);
+      this.loggedSessionError = session.category === 'lecture' && typeof error === 'object' && error !== null && 'code' in error && error.code === '23514'
+        ? 'Bitte zuerst die Supabase-Migration für Vorlesungen ausführen.'
+        : 'Die Sitzung konnte nicht gespeichert werden. Bitte versuche es erneut.';
+    } finally {
+      this.savingLoggedSession = false;
+      this.scheduleViewUpdate();
     }
   }
 
@@ -243,46 +448,69 @@ export class MainComponent implements OnInit, OnDestroy {
     const endDate = new Date(session.end);
 
     this.editingSessionDate = this.getLocalDateString(startDate);
+    this.editingSessionEndDate = this.getLocalDateString(endDate);
     this.editingSessionStartTime = this.formatTimeInput(startDate);
     this.editingSessionEndTime = this.formatTimeInput(endDate);
     this.editingSessionTopicId = session.topicId || '';
+    this.editingSessionCategory = session.category ?? 'study';
+    this.editingAllowsLegacyLecture = session.category === 'lecture';
     this.editingSessionNote = session.note || '';
+    this.editingSessionError = '';
 
     this.showEditSessionModal = true;
   }
 
   closeEditSessionModal(): void {
+    if (this.savingSessionEdit) return;
     this.showEditSessionModal = false;
     this.editingSessionId = null;
   }
 
+  changeEditingSessionDate(date: string): void {
+    if (!this.editingSessionEndDate || this.editingSessionEndDate === this.editingSessionDate) this.editingSessionEndDate = date;
+    this.editingSessionDate = date;
+  }
+
   async saveSessionEdit(): Promise<void> {
-    if (!this.editingSessionId || !this.editingSessionStartTime || !this.editingSessionEndTime) return;
+    if (this.savingSessionEdit || !this.editingSessionId || !this.editingSessionStartTime || !this.editingSessionEndTime) return;
+    if (this.editingSessionCategory !== 'study' && !this.storage.sessionCategoriesAvailable) return;
 
     const [year, month, day] = this.editingSessionDate.split('-').map(part => Number(part));
+    const [endYear, endMonth, endDay] = (this.editingSessionEndDate || this.editingSessionDate).split('-').map(part => Number(part));
     const [startHour, startMin] = this.editingSessionStartTime.split(':').map(Number);
     const [endHour, endMin] = this.editingSessionEndTime.split(':').map(Number);
 
     const startDate = new Date(year, month - 1, day, startHour, startMin, 0, 0);
-    const endDate = new Date(year, month - 1, day, endHour, endMin, 0, 0);
+    const endDate = new Date(endYear, endMonth - 1, endDay, endHour, endMin, 0, 0);
 
     const durationSeconds = Math.round((endDate.getTime() - startDate.getTime()) / 1000);
+
+    if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) return;
 
     const updates: Partial<StudySession> = {
       start: startDate.toISOString(),
       end: endDate.toISOString(),
       duration: durationSeconds,
-      topicId: this.editingSessionTopicId || null,
+      topicId: this.editingSessionCategory === 'work' ? null : this.editingSessionTopicId || null,
+      category: this.editingSessionCategory,
       note: this.editingSessionNote,
     };
 
     const editingSessionId = this.editingSessionId;
-    this.closeEditSessionModal();
-
+    this.savingSessionEdit = true;
+    this.editingSessionError = '';
     try {
       await this.storage.updateSession(editingSessionId, updates);
+      this.savingSessionEdit = false;
+      this.closeEditSessionModal();
     } catch (error) {
       console.error('Error updating session:', error);
+      this.editingSessionError = updates.category === 'lecture' && typeof error === 'object' && error !== null && 'code' in error && error.code === '23514'
+        ? 'Bitte zuerst die Supabase-Migration für Vorlesungen ausführen.'
+        : 'Die Sitzung konnte nicht gespeichert werden. Bitte versuche es erneut.';
+    } finally {
+      this.savingSessionEdit = false;
+      this.scheduleViewUpdate();
     }
   }
 
@@ -297,7 +525,7 @@ export class MainComponent implements OnInit, OnDestroy {
   }
 
   get liveTopicName(): string {
-    return this.topics.find(t => t.id === this.selectedTopicId)?.name || 'No topic';
+    return this.selectedCategory === 'work' ? 'Arbeit' : this.topics.find(t => t.id === this.selectedTopicId)?.name || 'No topic';
   }
 
   // ── Format helpers ─────────────────────────────────────────────────
@@ -423,14 +651,18 @@ export class MainComponent implements OnInit, OnDestroy {
     });
     
     // Only count learning sessions for statistics (exclude lecture types)
-    const learningOnlySessions = weekSessions.filter(s => s.topicId === null || !lectureTopicIds.includes(s.topicId));
+    const learningOnlySessions = weekSessions.filter(s => s.category !== 'work' && !this.isLectureSession(s, lectureTopicIds));
     const weekSecs = learningOnlySessions.reduce((a, s) => a + s.duration, 0);
     this.statTotal = this.formatHM(weekSecs);
     const avgSecs = Math.round(weekSecs / 7);
     this.statAverage = this.formatHM(avgSecs);
-    const lectureSecs = weekSessions.filter(s => s.topicId !== null && lectureTopicIds.includes(s.topicId)).reduce((a, s) => a + s.duration, 0);
+    const lectureSecs = weekSessions.filter(s => this.isLectureSession(s, lectureTopicIds)).reduce((a, s) => a + s.duration, 0);
     this.statLectureTotal = this.formatHM(lectureSecs);
+    const workSecs = weekSessions.filter(s => s.category === 'work').reduce((a, s) => a + s.duration, 0);
+    this.statWorkTotal = this.formatHM(workSecs);
     this.statWeeklyAverage = this.formatHM(weekSecs + lectureSecs);
+    this.statCombinedTotal = this.formatHM(weekSecs + lectureSecs + workSecs);
+    this.hasWeeklyWork = workSecs > 0;
     this.selectedWeekLabel = this.buildWeekLabel(weekStart);
     this.weekBars = this.buildWeekBars(sessions, weekStart);
     this.recentSessions = weekSessions
@@ -490,15 +722,21 @@ export class MainComponent implements OnInit, OnDestroy {
       const daySessions = sessions.filter(s => this.toDateIsoInTimeZone(s.start, this.appTimeZone) === dayIso);
       
       const secsLearning = daySessions
-        .filter(s => s.topicId === null || !lectureTopics.includes(s.topicId))
+        .filter(s => s.category !== 'work' && !this.isLectureSession(s, lectureTopics))
         .reduce((a, s) => a + s.duration, 0);
       
       const secsLecture = daySessions
-        .filter(s => s.topicId !== null && lectureTopics.includes(s.topicId))
+        .filter(s => this.isLectureSession(s, lectureTopics))
         .reduce((a, s) => a + s.duration, 0);
 
-      return { label, secsLearning, secsLecture, isToday: dayIso === todayIso, dateIso: dayIso };
+      const secsWork = daySessions.filter(s => s.category === 'work').reduce((a, s) => a + s.duration, 0);
+      return { label, secsLearning, secsLecture, secsWork, isToday: dayIso === todayIso, dateIso: dayIso };
     });
+  }
+
+  private isLectureSession(session: StudySession, lectureTopicIds: string[]): boolean {
+    return session.category !== 'work' && (session.category === 'lecture' ||
+      (session.topicId !== null && lectureTopicIds.includes(session.topicId)));
   }
 
   private refreshDisplayedSessions(): void {
@@ -549,7 +787,7 @@ export class MainComponent implements OnInit, OnDestroy {
   }
 
   get maxBarSecs(): number {
-    const maxPerBar = this.weekBars.map(b => b.secsLearning + b.secsLecture);
+    const maxPerBar = this.weekBars.map(b => b.secsLearning + b.secsLecture + b.secsWork);
     return Math.max(...maxPerBar, 1);
   }
 
@@ -558,15 +796,20 @@ export class MainComponent implements OnInit, OnDestroy {
   }
 
   learningPx(bar: DayBar): number {
-    const total = bar.secsLearning + bar.secsLecture;
+    const total = bar.secsLearning + bar.secsLecture + bar.secsWork;
     if (total === 0) return 4;
     return (bar.secsLearning / total) * this.barHeight(total);
   }
 
   lecturePx(bar: DayBar): number {
-    const total = bar.secsLearning + bar.secsLecture;
+    const total = bar.secsLearning + bar.secsLecture + bar.secsWork;
     if (total === 0) return 0;
     return (bar.secsLecture / total) * this.barHeight(total);
+  }
+
+  workPx(bar: DayBar): number {
+    const total = bar.secsLearning + bar.secsLecture + bar.secsWork;
+    return total === 0 ? 0 : (bar.secsWork / total) * this.barHeight(total);
   }
 
   private calcStreak(sessions: StudySession[]): number {
@@ -580,8 +823,4 @@ export class MainComponent implements OnInit, OnDestroy {
     return streak;
   }
 
-  editTodo(todo: Todo): void {
-    this.todosService.setEditTodo(todo);
-    this.router.navigate(['/todos']);
-  }
 }

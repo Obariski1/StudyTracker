@@ -1,7 +1,9 @@
 <div class="page-topics">
 
   <div class="topics-header">
-    <div class="page-title">Themen</div>
+    <div>
+      <h1 class="page-title">Deine Themen<span>.</span></h1>
+    </div>
     <div class="topics-header-actions">
       <label class="current-semester-control">
         <span>Aktuelles Semester</span>
@@ -42,10 +44,6 @@
               <div class="topic-stat-val">{{ semesterSessionCount(group.label) }}</div>
               <div class="topic-stat-lbl">Sitzungen</div>
             </div>
-            <div class="topic-stat">
-              <div class="topic-stat-val">{{ semesterTodoCount(group.label) }}</div>
-              <div class="topic-stat-lbl">Todo</div>
-            </div>
           </div>
           <span class="semester-folder-count">{{ group.topics.length }}</span>
         </div>
@@ -65,10 +63,6 @@
             <div class="topic-stat">
               <div class="topic-stat-val" [style.color]="t.color">{{ sessionCount(t.id) }}</div>
               <div class="topic-stat-lbl">Sitzungen</div>
-            </div>
-            <div class="topic-stat">
-              <div class="topic-stat-val" [style.color]="t.color">{{ todoCount(t.id) }}</div>
-              <div class="topic-stat-lbl">Todo</div>
             </div>
           </div>
           <div class="topic-actions">

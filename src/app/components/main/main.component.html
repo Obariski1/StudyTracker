@@ -13,72 +13,126 @@
   </div>
 
   <!-- ── NORMAL MODE ── -->
+  <header class="workspace-page-header dashboard-header" *ngIf="!timerFullscreen">
+    <div>
+      <h1>Lerntracker</h1>
+    </div>
+    <button #entryTrigger type="button" class="manual-entry-button" (click)="openSessionModal()">
+      <span aria-hidden="true">＋</span> Sitzung nachtragen
+    </button>
+  </header>
   <div *ngIf="!timerFullscreen" class="normal-mode-wrapper">
 
   <!-- ── LEFT: Timer ── -->
   <div class="main-left">
-    <div class="card">
-      <div class="card-header">
-        <div class="mode-toggle">
+    <div class="card timer-panel">
+      <div class="timer-panel-heading">
+        <div>
+          <div class="panel-kicker">ZEIT ERFASSEN</div>
+          <h2>{{ selectedCategory === 'work' ? 'Arbeitszeit' : 'Lernzeit' }}</h2>
+        </div>
+        <span class="timer-status" *ngIf="selectedCategory === 'study' || running" [class.is-running]="running">
+          <span class="timer-status-dot"></span>{{ running ? 'Läuft' : 'Bereit' }}
+        </span>
+      </div>
+
+      <div class="timer-category" role="group" aria-label="Art der Zeiterfassung">
+        <button type="button" [class.active]="selectedCategory === 'study'" [attr.aria-pressed]="selectedCategory === 'study'"
+          (click)="changeCategory('study')" [disabled]="running || savingWork">Studium</button>
+        <button type="button" [class.active]="selectedCategory === 'work'" [attr.aria-pressed]="selectedCategory === 'work'"
+          (click)="changeCategory('work')" [disabled]="running || savingWork || !storage.sessionCategoriesAvailable || ((storage.isLoading$ | async) ?? true)">Arbeit</button>
+      </div>
+      <p *ngIf="!storage.sessionCategoriesAvailable" class="timer-error" role="alert">Datenbank-Update erforderlich: Bitte die Supabase-Migration ausführen und die Seite neu laden, um Arbeit zu erfassen.</p>
+
+      <div class="card-header" *ngIf="selectedCategory === 'study'">
+        <div class="mode-toggle timer-mode" role="group" aria-label="Zeitmodus">
           <button 
             class="mode-btn" 
             [class.active]="mode === 'stopwatch'"
-            (click)="toggleMode()"
+            [attr.aria-pressed]="mode === 'stopwatch'"
+            (click)="mode !== 'stopwatch' && toggleMode()"
             [disabled]="(timer.running$ | async) ?? false">
             Stoppuhr
           </button>
           <button 
             class="mode-btn" 
             [class.active]="mode === 'timer'"
-            (click)="toggleMode()"
+            [attr.aria-pressed]="mode === 'timer'"
+            (click)="mode !== 'timer' && toggleMode()"
             [disabled]="(timer.running$ | async) ?? false">
             Timer
           </button>
         </div>
       </div>
 
-      <div class="timer-display" [class.running]="(timer.running$ | async) ?? false">
-        {{ formatTime((timer.seconds$ | async) ?? 0) }}
+      <div class="timer-face" *ngIf="selectedCategory === 'study' || running">
+        <div class="timer-display" [class.running]="(timer.running$ | async) ?? false">
+          {{ formatTime(mode === 'timer' && !running && validTimerDuration ? timerHours * 3600 + timerMinutes * 60 : ((timer.seconds$ | async) ?? 0)) }}
+        </div>
+        <div class="timer-units" aria-hidden="true"><span>STUNDEN</span><span>MINUTEN</span><span>SEKUNDEN</span></div>
       </div>
 
       <div *ngIf="!timerFullscreen" [hidden]="timerFullscreen">
-        <div class="timer-input-group" *ngIf="mode === 'timer'">
+        <div class="timer-input-group" *ngIf="selectedCategory !== 'study' || mode === 'timer'">
           <div class="timer-input">
-            <label class="form-label">Stunden</label>
-            <input type="number" class="form-control" [(ngModel)]="timerHours" min="0" max="99">
+            <label class="form-label" for="timerHours">Stunden</label>
+            <input id="timerHours" type="number" class="form-control" [(ngModel)]="timerHours" min="0" max="99" [disabled]="running || savingWork">
           </div>
           <div class="timer-input">
-            <label class="form-label">Minuten</label>
-            <input type="number" class="form-control" [(ngModel)]="timerMinutes" min="0" max="59">
+            <label class="form-label" for="timerMinutes">Minuten</label>
+            <input id="timerMinutes" type="number" class="form-control" [(ngModel)]="timerMinutes" min="0" max="59" [disabled]="running || savingWork">
           </div>
         </div>
 
-        <label class="form-label">Themen</label>
+        <div *ngIf="selectedCategory === 'work' && recentWorkDurations.length > 0" class="work-duration-suggestions">
+          <div class="form-label">Zuletzt verwendet</div>
+          <div class="mode-toggle" role="group" aria-label="Zuletzt verwendete Zeiten">
+            <button type="button" class="mode-btn" *ngFor="let minutes of recentWorkDurations"
+              (click)="selectWorkDuration(minutes)" [disabled]="running || savingWork"
+              [class.active]="timerHours * 60 + timerMinutes === minutes">
+              {{ formatHM(minutes * 60) }}
+            </button>
+          </div>
+        </div>
+
+        <div class="timer-topic-type" *ngIf="selectedCategory === 'study'" role="group" aria-label="Art der Lernsitzung">
+          <button type="button" [class.active]="studyTopicType === 'topic'" [attr.aria-pressed]="studyTopicType === 'topic'"
+            (click)="changeStudyTopicType('topic')" [disabled]="running">Themen</button>
+          <button type="button" [class.active]="studyTopicType === 'lecture'" [attr.aria-pressed]="studyTopicType === 'lecture'"
+            (click)="changeStudyTopicType('lecture')" [disabled]="running">Vorlesungen</button>
+        </div>
+        <label class="form-label" *ngIf="selectedCategory === 'study'">{{ studyTopicType === 'lecture' ? 'Vorlesung' : 'Thema' }}</label>
         <app-topic-select
-          [currentTopics]="currentSemesterTopics"
-          [otherGroups]="otherSemesterTopicGroups"
+          *ngIf="selectedCategory === 'study'"
+          [currentTopics]="timerCurrentTopics"
+          [otherGroups]="timerOtherGroups"
+          [ariaLabel]="studyTopicType === 'lecture' ? 'Vorlesung' : 'Thema'"
           [(value)]="selectedTopicId"
           [disabled]="(timer.running$ | async) ?? false">
         </app-topic-select>
+        <p *ngIf="selectedCategory === 'study' && studyTopicType === 'lecture' && !((storage.isLoading$ | async) ?? true) && !timerCurrentTopics.length && !timerOtherGroups.length" class="timer-hint">Noch keine Vorlesung vorhanden. Du kannst sie unter Themen anlegen.</p>
 
         <label class="form-label" style="margin-top:14px">Notiz</label>
         <textarea class="form-control note-input" [(ngModel)]="note"
-          placeholder="" [disabled]="(timer.running$ | async) ?? false"></textarea>
+          placeholder="" [disabled]="running || savingWork"></textarea>
 
-        <div class="btn-row">
-          <button class="btn btn-start" (click)="start()" [disabled]="(timer.running$ | async) ?? false">▶ Start</button>
-          <button class="btn btn-stop"  (click)="stop()"  [disabled]="!((timer.running$ | async) ?? false)">■ Stopp</button>
-          <button class="btn btn-add" (click)="openSessionModal()" title="Sitzung nachtragen">
-            + Nachtragen
-          </button>
+        <p *ngIf="workEntryError" class="timer-error" role="alert">{{ workEntryError }}</p>
+
+        <div class="timer-actions" *ngIf="selectedCategory === 'study' || running">
+          <button class="btn btn-start timer-primary" (click)="start()" [disabled]="running || !validLectureTopic || (mode === 'timer' && !validTimerDuration)"><span aria-hidden="true">▶</span> Start</button>
+          <button class="btn btn-stop timer-primary" (click)="stop()" [disabled]="!((timer.running$ | async) ?? false)"><span aria-hidden="true">■</span> Stopp</button>
           <button 
-            class="btn"
+            class="btn timer-fullscreen-btn"
             (click)="toggleTimerMinimized()"
             [disabled]="!((timer.running$ | async) ?? false)"
-            style="background: var(--accent); color: white; margin-left: auto;"
+            aria-label="Vollbild"
             [title]="((timer.running$ | async) ?? false) ? 'Vollbild' : 'Vollbild nur während laufender Sitzung'">
             ⛶
           </button>
+        </div>
+        <div class="timer-work-actions" *ngIf="selectedCategory !== 'study' && !running">
+          <button type="button" class="btn btn-add" (click)="logDurationEntry()"
+            [disabled]="savingWork || !validTimerDuration || !storage.sessionCategoriesAvailable">Eintragen</button>
         </div>
       </div>
     </div>
@@ -92,64 +146,87 @@
 
     <!-- Log Session Modal -->
     <div class="modal-overlay modal-overlay-form active-form-overlay" *ngIf="showSessionModal" (click)="closeSessionModal()"></div>
-    <div class="modal modal-form modal-form-floating" *ngIf="showSessionModal">
-      <div class="modal-header">
-        <h2 class="modal-title">Sitzung nachtragen</h2>
+    <div class="modal modal-form modal-form-floating entry-dialog" *ngIf="showSessionModal"
+      role="dialog" aria-modal="true" aria-labelledby="entryDialogTitle" (keydown.escape)="closeSessionModal()"
+      (keydown.tab)="trapEntryDialogFocus($event)" (keydown.shift.tab)="trapEntryDialogFocus($event)">
+      <div class="entry-dialog-header">
+        <div>
+          <div class="entry-dialog-eyebrow">ZEIT ERFASSEN</div>
+          <h2 id="entryDialogTitle" class="entry-dialog-title">Sitzung nachtragen<span>.</span></h2>
+        </div>
+        <button type="button" class="entry-dialog-close" (click)="closeSessionModal()" aria-label="Schließen" title="Schließen">×</button>
       </div>
 
-      <form style="padding: 20px;">
-        <div style="margin-bottom: 16px;">
-          <label class="form-label">Datum</label>
-          <input
-            class="form-control"
-            type="date"
-            [(ngModel)]="loggedSessionDate"
-            name="loggedSessionDate"
-            required>
+      <form class="entry-form">
+        <div class="entry-section">
+          <div class="entry-section-title">Zeitraum</div>
+          <div class="entry-method" role="group" aria-label="Art der Zeiteingabe">
+            <button type="button" [class.active]="loggedTimeMode === 'duration'" [attr.aria-pressed]="loggedTimeMode === 'duration'" (click)="loggedTimeMode = 'duration'">Beginn & Dauer</button>
+            <button type="button" [class.active]="loggedTimeMode === 'range'" [attr.aria-pressed]="loggedTimeMode === 'range'" (click)="loggedTimeMode = 'range'">Beginn & Ende</button>
+          </div>
+          <div class="entry-field">
+            <label class="form-label" for="loggedSessionDate">Datum</label>
+            <input #entryDate id="loggedSessionDate" class="form-control" type="date" [(ngModel)]="loggedSessionDate" name="loggedSessionDate" required>
+          </div>
+          <div class="entry-time-row" [class.single]="loggedTimeMode === 'duration'">
+            <div class="entry-field">
+              <label class="form-label" for="loggedStartTime">Beginn</label>
+              <input id="loggedStartTime" class="form-control" type="time" [(ngModel)]="loggedSessionStartTime" name="startTime" required>
+            </div>
+            <div class="entry-field" *ngIf="loggedTimeMode === 'range'">
+              <label class="form-label" for="loggedEndTime">Ende</label>
+              <input id="loggedEndTime" class="form-control" type="time" [(ngModel)]="loggedSessionEndTime" name="endTime" required>
+            </div>
+          </div>
+          <div class="entry-time-row entry-duration-row" *ngIf="loggedTimeMode === 'duration'">
+            <div class="entry-field">
+              <label class="form-label" for="loggedDurationHours">Stunden</label>
+              <input id="loggedDurationHours" class="form-control" type="number" min="0" max="99" step="1" [(ngModel)]="loggedDurationHours" name="durationHours">
+            </div>
+            <div class="entry-field">
+              <label class="form-label" for="loggedDurationMinutes">Minuten</label>
+              <input id="loggedDurationMinutes" class="form-control" type="number" min="0" max="59" step="1" [(ngModel)]="loggedDurationMinutes" name="durationMinutes">
+            </div>
+          </div>
+          <div class="entry-end-preview" *ngIf="loggedTimeMode === 'duration' && loggedDurationEndLabel">Ende: {{ loggedDurationEndLabel }}</div>
+          <p *ngIf="loggedTimeMode === 'range' && loggedSessionStartTime && loggedSessionEndTime && !validLoggedSessionTime" class="entry-validation" role="alert">Die Endzeit muss nach der Startzeit liegen.</p>
+          <p *ngIf="loggedTimeMode === 'duration' && !validLoggedSessionTime" class="entry-validation" role="alert">Bitte gib eine gültige Dauer und Startzeit ein.</p>
         </div>
 
-        <div style="margin-bottom: 16px;">
-          <label class="form-label">Start-Uhrzeit</label>
-          <input
-            class="form-control"
-            type="time"
-            [(ngModel)]="loggedSessionStartTime"
-            name="startTime"
-            required>
+        <div class="entry-section">
+          <div class="entry-section-title">Details</div>
+          <div class="entry-field">
+            <label class="form-label" for="loggedCategory">Art</label>
+            <select id="loggedCategory" class="form-control" [(ngModel)]="loggedSessionCategory" name="loggedSessionCategory">
+              <option value="study">Studium</option>
+              <option value="work" [disabled]="!storage.sessionCategoriesAvailable || ((storage.isLoading$ | async) ?? true)">Arbeit</option>
+            </select>
+          </div>
+          <div class="entry-field" *ngIf="loggedSessionCategory !== 'work'">
+            <div class="timer-topic-type" role="group" aria-label="Art der Lernsitzung">
+              <button type="button" [class.active]="loggedStudyTopicType === 'topic'" [attr.aria-pressed]="loggedStudyTopicType === 'topic'"
+                (click)="changeLoggedStudyTopicType('topic')" [disabled]="savingLoggedSession">Themen</button>
+              <button type="button" [class.active]="loggedStudyTopicType === 'lecture'" [attr.aria-pressed]="loggedStudyTopicType === 'lecture'"
+                (click)="changeLoggedStudyTopicType('lecture')" [disabled]="savingLoggedSession">Vorlesungen</button>
+            </div>
+            <label class="form-label">{{ loggedStudyTopicType === 'lecture' ? 'Vorlesung' : 'Thema' }}</label>
+            <app-topic-select [currentTopics]="loggedCurrentTopics" [otherGroups]="loggedOtherGroups"
+              [ariaLabel]="loggedStudyTopicType === 'lecture' ? 'Vorlesung' : 'Thema'" [(value)]="loggedSessionTopicId"
+              [disabled]="savingLoggedSession"></app-topic-select>
+            <p *ngIf="loggedStudyTopicType === 'lecture' && !((storage.isLoading$ | async) ?? true) && !loggedCurrentTopics.length && !loggedOtherGroups.length" class="timer-hint">Noch keine Vorlesung vorhanden. Du kannst sie unter Themen anlegen.</p>
+          </div>
+          <div class="entry-field">
+            <label class="form-label" for="loggedSessionNote">Notiz <span class="entry-optional">optional</span></label>
+            <textarea id="loggedSessionNote" class="form-control note-input" [(ngModel)]="loggedSessionNote" name="note"></textarea>
+          </div>
         </div>
 
-        <div style="margin-bottom: 16px;">
-          <label class="form-label">End-Uhrzeit</label>
-          <input
-            class="form-control"
-            type="time"
-            [(ngModel)]="loggedSessionEndTime"
-            name="endTime"
-            required>
+        <div class="entry-dialog-actions">
+          <button type="button" class="btn btn-cancel" (click)="closeSessionModal()" [disabled]="savingLoggedSession">Abbrechen</button>
+          <button type="button" class="btn btn-add" (click)="logSession()"
+            [disabled]="savingLoggedSession || !validLoggedSessionTime || !validLoggedLectureTopic">{{ savingLoggedSession ? 'Speichern...' : 'Sitzung eintragen' }}</button>
         </div>
-
-        <div style="margin-bottom: 16px;">
-          <label class="form-label">Themen</label>
-          <app-topic-select
-            [currentTopics]="currentSemesterTopics"
-            [otherGroups]="otherSemesterTopicGroups"
-            [(value)]="loggedSessionTopicId">
-          </app-topic-select>
-        </div>
-
-        <div style="margin-bottom: 16px;">
-          <label class="form-label">Notiz </label>
-          <textarea
-            class="form-control note-input"
-            [(ngModel)]="loggedSessionNote"
-            name="note"
-            placeholder=""></textarea>
-        </div>
-
-        <div style="display: flex; gap: 10px;">
-          <button type="button" class="btn btn-add" (click)="logSession()" style="flex: 1;">Sitzung eintragen</button>
-          <button type="button" class="btn btn-cancel" (click)="closeSessionModal()" style="flex: 1;">Abbrechen</button>
-        </div>
+        <p *ngIf="loggedSessionError" class="entry-validation" role="alert">{{ loggedSessionError }}</p>
       </form>
     </div>
 
@@ -162,13 +239,19 @@
 
       <form style="padding: 20px;">
         <div style="margin-bottom: 16px;">
-          <label class="form-label">Datum</label>
+          <label class="form-label">Startdatum</label>
           <input
             class="form-control"
             type="date"
-            [(ngModel)]="editingSessionDate"
+            [ngModel]="editingSessionDate"
+            (ngModelChange)="changeEditingSessionDate($event)"
             name="editingSessionDate"
             required>
+        </div>
+
+        <div style="margin-bottom: 16px;">
+          <label class="form-label" for="editingEndDate">Enddatum</label>
+          <input id="editingEndDate" class="form-control" type="date" [(ngModel)]="editingSessionEndDate" name="editingEndDate" required>
         </div>
 
         <div style="margin-bottom: 16px;">
@@ -192,6 +275,15 @@
         </div>
 
         <div style="margin-bottom: 16px;">
+          <label class="form-label" for="editingCategory">Art</label>
+          <select id="editingCategory" class="form-control" [(ngModel)]="editingSessionCategory" name="editingSessionCategory">
+            <option value="study">Studium</option>
+            <option *ngIf="editingAllowsLegacyLecture" value="lecture" [disabled]="!storage.sessionCategoriesAvailable || ((storage.isLoading$ | async) ?? true)">Vorlesung</option>
+            <option value="work" [disabled]="!storage.sessionCategoriesAvailable || ((storage.isLoading$ | async) ?? true)">Arbeit</option>
+          </select>
+        </div>
+
+        <div style="margin-bottom: 16px;" *ngIf="editingSessionCategory !== 'work'">
           <label class="form-label">Themen</label>
           <app-topic-select
             [currentTopics]="currentSemesterTopics"
@@ -209,76 +301,21 @@
             placeholder=""></textarea>
         </div>
 
+        <p *ngIf="editingSessionError" class="entry-validation" role="alert">{{ editingSessionError }}</p>
         <div style="display: flex; gap: 10px;">
-          <button type="button" class="btn btn-add" (click)="saveSessionEdit()" style="flex: 1;">Speichern</button>
-          <button type="button" class="btn btn-cancel" (click)="closeEditSessionModal()" style="flex: 1;">Abbrechen</button>
+          <button type="button" class="btn btn-add" (click)="saveSessionEdit()" [disabled]="savingSessionEdit" style="flex: 1;">Speichern</button>
+          <button type="button" class="btn btn-cancel" (click)="closeEditSessionModal()" [disabled]="savingSessionEdit" style="flex: 1;">Abbrechen</button>
         </div>
       </form>
-    </div>
-
-    <!-- Mein Tag Section -->
-    <div class="card">
-      <div class="card-title">Mein Tag</div>
-      <div *ngIf="todaysTodos.length === 0 && todaysCompletedTodos.length === 0" style="color: var(--muted); text-align: center; padding: 20px 0;">
-        Heute keine Todos
-      </div>
-      <div *ngIf="todaysTodos.length === 0 && todaysCompletedTodos.length > 0" style="color: var(--accent); text-align: center; padding: 20px 0; font-weight: 600;">
-        Alle Todos für heute fertig 🎉
-      </div>
-      
-      <!-- Active Todos -->
-      <div *ngFor="let todo of todaysTodos" class="todo-item" (click)="editTodo(todo)" style="cursor: pointer;">
-        <input 
-          type="checkbox" 
-          [checked]="todo.completed"
-          (change)="todosService.updateTodo(todo.id, { completed: !todo.completed })"
-          (click)="$event.stopPropagation()"
-          class="todo-checkbox">
-        
-        <div class="todo-content">
-          <div class="todo-title">{{ todo.title }}</div>
-          <div *ngIf="todo.description" class="todo-desc">{{ todo.description }}</div>
-          <div class="todo-meta">
-            <span *ngIf="todo.topicId" class="todo-topic" [style.background]="topicColor(todo.topicId)">
-              {{ topicName(todo.topicId) }}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <!-- Completed Todos -->
-      <div *ngIf="todaysCompletedTodos.length > 0" style="margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border);">
-        <div style="font-size: 11px; font-weight: 700; letter-spacing: 2px; color: var(--muted); text-transform: uppercase; margin-bottom: 12px;">
-          Erledigt
-        </div>
-        <div *ngFor="let todo of todaysCompletedTodos" class="todo-item completed" (click)="editTodo(todo)" style="cursor: pointer;">
-          <input 
-            type="checkbox" 
-            [checked]="true"
-            (change)="todosService.updateTodo(todo.id, { completed: !todo.completed })"
-            (click)="$event.stopPropagation()"
-            class="todo-checkbox">
-          
-          <div class="todo-content">
-            <div class="todo-title">{{ todo.title }}</div>
-            <div *ngIf="todo.description" class="todo-desc">{{ todo.description }}</div>
-            <div class="todo-meta">
-              <span *ngIf="todo.topicId" class="todo-topic" [style.background]="topicColor(todo.topicId)">
-                {{ topicName(todo.topicId) }}
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
     </div>
 
   </div>
 
   <!-- ── RIGHT: Overview ── -->
   <div class="main-right">
-    <div class="card">
+    <div class="card overview-panel">
       <div class="week-overview-head">
-        <div class="card-title" style="margin-bottom: 0;">Wochenuebersicht</div>
+        <div><div class="workspace-eyebrow">DEINE ZEIT</div><div class="card-title" style="margin-bottom: 0;">Wochenübersicht</div></div>
         <div class="week-nav">
           <button type="button" class="week-nav-btn" (click)="previousWeek()" title="Vorherige Woche">‹</button>
           <div class="week-nav-label">{{ selectedWeekLabel }}</div>
@@ -296,8 +333,16 @@
           <div class="stat-lbl">Vorlesungen diese Woche</div>
         </div>
         <div class="stat-box">
+          <div class="stat-val">{{ statWorkTotal }}</div>
+          <div class="stat-lbl">Arbeit diese Woche</div>
+        </div>
+        <div class="stat-box">
           <div class="stat-val">{{ statWeeklyAverage }}</div>
-          <div class="stat-lbl">Total diese Woche</div>
+          <div class="stat-lbl">{{ hasWeeklyWork ? 'Studium total' : 'Total diese Woche' }}</div>
+          <ng-container *ngIf="hasWeeklyWork">
+            <div class="stat-val">{{ statCombinedTotal }}</div>
+            <div class="stat-lbl">Total diese Woche</div>
+          </ng-container>
         </div>
       </div>
 
@@ -309,20 +354,20 @@
           (click)="toggleWeekDayFilter(bar)"
           [class.active]="isWeekDaySelected(bar)"
           [attr.aria-pressed]="isWeekDaySelected(bar)">
-          <div class="week-time-label">{{ (bar.secsLearning + bar.secsLecture) > 0 ? formatHM(bar.secsLearning + bar.secsLecture) : '' }}</div>
-          <div class="week-bar-stack" [title]="'Lernen: ' + formatHM(bar.secsLearning) + (bar.secsLecture > 0 ? ' | Vorlesung: ' + formatHM(bar.secsLecture) : '')">
+          <div class="week-time-label">{{ (bar.secsLearning + bar.secsLecture + bar.secsWork) > 0 ? formatHM(bar.secsLearning + bar.secsLecture + bar.secsWork) : '' }}</div>
+          <div class="week-bar-stack" [title]="'Lernen: ' + formatHM(bar.secsLearning) + ' | Vorlesung: ' + formatHM(bar.secsLecture) + ' | Arbeit: ' + formatHM(bar.secsWork)">
+            <div *ngIf="workPx(bar) > 0" class="week-bar-segment" [style.height.px]="workPx(bar)" style="background: #fbd1e7"></div>
             <!-- Lecture segment (OBEN) -->
             <div *ngIf="lecturePx(bar) > 0"
               class="week-bar-segment"
               [style.height.px]="lecturePx(bar)"
-              [style.background]="bar.isToday ? '#f9a8d4' : '#eeeeee'">
+              style="background: #f9a8d4">
             </div>
             <!-- Learning segment (UNTEN) -->
             <div
               class="week-bar-segment"
               [style.height.px]="learningPx(bar)"
-              [style.background]="bar.isToday ? 'var(--accent)' : 'var(--surface2)'"
-              [style.border]="bar.isToday ? 'none' : '1px solid var(--border)'">
+              [style.background]="bar.secsLearning + bar.secsLecture + bar.secsWork === 0 && !bar.isToday ? '#f2dce7' : 'var(--accent)'">
             </div>
           </div>
           <div class="week-bar-label" [style.color]="bar.isToday ? 'var(--accent)' : ''">
@@ -332,7 +377,8 @@
       </div>
     </div>
 
-    <div class="card">
+    <div class="card sessions-panel">
+      <div class="workspace-eyebrow">AKTIVITÄT</div>
       <div class="card-title">{{ sessionsCardTitle }}</div>
       <div *ngIf="displayedSessions.length === 0" class="no-sessions">
         {{ selectedWeekDayIso ? 'Keine Sitzungen für diesen Tag.' : 'Noch keine Lernsitzungen. Beginne zu Lernen! 📖' }}
@@ -340,7 +386,7 @@
       <div class="recent-session" *ngFor="let s of displayedSessions" (click)="editSession(s.id)" style="cursor: pointer;">
         <div class="session-dot" [style.background]="topicColor(s.topicId)"></div>
         <div class="session-info">
-          <div class="session-name">{{ topicName(s.topicId) }}</div>
+          <div class="session-name">{{ s.category === 'work' ? 'Arbeit' : s.category === 'lecture' ? (s.topicId ? 'Vorlesung · ' + topicName(s.topicId) : 'Vorlesung') : topicName(s.topicId) }}</div>
           <div class="session-meta">
             {{ sessionDate(s.start) }} · {{ sessionStartTime(s) }} - {{ sessionTime(s.end) }}
             <span *ngIf="s.note"> · {{ s.note }}</span>
