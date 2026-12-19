@@ -54,6 +54,7 @@ export class CalendarComponent implements OnInit, OnDestroy {
   constructor(public storage: StorageService, private cdr: ChangeDetectorRef) {}
 
   ngOnInit(): void {
+    void this.storage.ensureSessionsLoaded();
     this.subs.add(this.storage.topics$.subscribe(t => { this.topics = t; this.buildGrid(); this.cdr.markForCheck(); }));
     this.subs.add(this.storage.sessions$.subscribe(s => { this.allSessions = s; this.buildGrid(); this.cdr.markForCheck(); }));
   }

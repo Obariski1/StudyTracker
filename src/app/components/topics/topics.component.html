@@ -19,6 +19,11 @@
     </div>
   </div>
 
+  <div *ngIf="semesterTotalsError" role="alert">
+    Die Semesterstatistiken konnten nicht geladen werden.
+    <button type="button" class="btn-sm" (click)="refreshStatistics()">Erneut versuchen</button>
+  </div>
+
   <div class="topics-folders">
     <div *ngIf="topics.length === 0" class="empty-topics">
       Noch keine Themen.<br>Füge dein erstes Thema hinzu, um zu beginnen! 📚
@@ -49,7 +54,14 @@
         </div>
       </button>
 
-      <div *ngIf="isSemesterOpen(group.label)" class="topics-grid">
+      <div *ngIf="isSemesterOpen(group.label) && loadingSemesters.has(group.label)" role="status">
+        Themenstatistiken werden geladen...
+      </div>
+      <div *ngIf="isSemesterOpen(group.label) && failedSemesters.has(group.label)" role="alert">
+        Die Themenstatistiken konnten nicht geladen werden.
+        <button type="button" class="btn-sm" (click)="loadTopicTotals(group.label)">Erneut versuchen</button>
+      </div>
+      <div *ngIf="isSemesterOpen(group.label) && hasTopicTotals(group.label)" class="topics-grid">
         <div class="topic-card" *ngFor="let t of group.topics">
           <div class="topic-card-accent" [style.background]="t.color"></div>
           <div class="topic-card-name">{{ t.name }}</div>
@@ -57,11 +69,11 @@
           <div class="topic-card-desc">{{ t.desc || 'Keine Beschreibung' }}</div>
           <div class="topic-card-stats">
             <div class="topic-stat">
-              <div class="topic-stat-val" [style.color]="t.color">{{ totalTime(t.id) }}</div>
+              <div class="topic-stat-val" [style.color]="t.color">{{ totalTime(group.label, t.id) }}</div>
               <div class="topic-stat-lbl">Gesamtzeit</div>
             </div>
             <div class="topic-stat">
-              <div class="topic-stat-val" [style.color]="t.color">{{ sessionCount(t.id) }}</div>
+              <div class="topic-stat-val" [style.color]="t.color">{{ sessionCount(group.label, t.id) }}</div>
               <div class="topic-stat-lbl">Sitzungen</div>
             </div>
           </div>
@@ -79,7 +91,7 @@
     *ngIf="showModal"
     [editTopic]="editingTopic"
     (close)="closeModal()"
-    (saved)="closeModal()">
+    (saved)="onTopicSaved()">
   </app-topic-modal>
 
 </div>

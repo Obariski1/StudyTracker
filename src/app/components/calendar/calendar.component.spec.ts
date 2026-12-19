@@ -87,7 +87,7 @@ describe('CalendarComponent sessions', () => {
     const topics$ = new BehaviorSubject([]);
     const sessions$ = new BehaviorSubject<StudySession[]>([]);
     const cdr = { markForCheck: vi.fn() };
-    const calendar = new CalendarComponent({ topics$, sessions$ } as never, cdr as never);
+    const calendar = new CalendarComponent({ topics$, sessions$, ensureSessionsLoaded: vi.fn().mockResolvedValue(undefined) } as never, cdr as never);
     calendar.ngOnInit();
     cdr.markForCheck.mockClear();
 

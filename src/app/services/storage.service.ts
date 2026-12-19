@@ -17,8 +17,12 @@ export class StorageService {
   readonly sessions$ = this._sessions$.asObservable();
   readonly isLoading$ = this._isLoading$.asObservable();
 
+  private readonly initialization: Promise<void>;
+  private sessionsLoaded = false;
+  private sessionsLoading: Promise<void> | null = null;
+
   constructor(private supabase: SupabaseService) {
-    this.initializeData();
+    this.initialization = this.initializeData();
   }
 
   private runInAngularZone(work: () => void): void {
@@ -34,7 +38,6 @@ export class StorageService {
     this.runInAngularZone(() => this._isLoading$.next(true));
     try {
       await this.loadTopics();
-      await this.loadSessions();
     } catch (error) {
       console.error('Failed to initialize data:', error);
     } finally {
@@ -113,14 +116,32 @@ export class StorageService {
   }
 
   // ── Sessions ─────────────────────────────────────────────────────
-  private async loadSessions(): Promise<void> {
+  ensureSessionsLoaded(): Promise<void> {
+    if (this.sessionsLoaded) return Promise.resolve();
+    if (this.sessionsLoading) return this.sessionsLoading;
+
+    this.runInAngularZone(() => this._isLoading$.next(true));
+    this.sessionsLoading = (async () => {
+      await this.initialization;
+      this.runInAngularZone(() => this._isLoading$.next(true));
+      this.sessionsLoaded = await this.loadSessions();
+    })().finally(() => {
+      this.sessionsLoading = null;
+      this.runInAngularZone(() => this._isLoading$.next(false));
+    });
+    return this.sessionsLoading;
+  }
+
+  private async loadSessions(): Promise<boolean> {
     try {
       const data = await this.supabase.getSessions();
       console.log('Storage: Sessions loaded successfully:', data);
       this.runInAngularZone(() => this._sessions$.next(data || []));
+      return true;
     } catch (error) {
       console.error('Failed to load sessions:', error);
       this.runInAngularZone(() => this._sessions$.next([]));
+      return false;
     }
   }
 

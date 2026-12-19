@@ -107,6 +107,7 @@ export class MainComponent implements OnInit, OnDestroy {
   ) {}
 
   ngOnInit(): void {
+    void this.storage.ensureSessionsLoaded();
     this.subs.add(this.timer.seconds$.subscribe(s => (this.seconds = s)));
     this.subs.add(this.timer.running$.subscribe(r => (this.running = r)));
     this.subs.add(this.timer.mode$.subscribe(m => (this.mode = m)));

@@ -1,7 +1,21 @@
 import { Injectable } from '@angular/core';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { environment } from '../../environments/environment';
-import { StudySession } from '../models/session.model';
+import { SessionCategory, StudySession } from '../models/session.model';
+
+const SESSIONS_PAGE_SIZE = 1000;
+
+export interface SemesterSessionTotal {
+  semester_label: string;
+  session_count: number;
+  total_seconds: number;
+}
+
+export interface TopicSessionTotal {
+  topic_id: string;
+  session_count: number;
+  total_seconds: number;
+}
 
 @Injectable({ providedIn: 'root' })
 export class SupabaseService {
@@ -117,34 +131,104 @@ export class SupabaseService {
     if (error) throw error;
   }
 
+  async getSemesterSessionTotals(): Promise<SemesterSessionTotal[]> {
+    const { data, error } = await this.supabase.rpc('semester_session_totals');
+    if (error) throw error;
+    if (!data) throw new Error('Semester statistics were not returned.');
+    return data;
+  }
+
+  async getSemesterTopicSessionTotals(label: string): Promise<TopicSessionTotal[]> {
+    const totals: TopicSessionTotal[] = [];
+    let offset = 0;
+    let totalCount: number | null = null;
+    while (totalCount === null || offset < totalCount) {
+      const { data, error, count } = await this.supabase
+        .rpc('semester_topic_session_totals', { p_semester_label: label }, { count: 'exact' })
+        .order('topic_id')
+        .range(offset, offset + SESSIONS_PAGE_SIZE - 1);
+      if (error) throw error;
+      if (!data || count === null) throw new Error(`Topic statistics were not returned for ${label}.`);
+      if (data.length === 0 && offset < count) {
+        throw new Error(`Supabase returned an empty topic statistics page at offset ${offset} of ${count}.`);
+      }
+      totals.push(...data);
+      totalCount = count;
+      offset += data.length;
+    }
+    return totals;
+  }
+
   // Sessions
   async getSessions() {
     try {
       console.log('Supabase: Fetching sessions...');
-      let { data, error } = await this.supabase
-        .from('sessions')
-        .select('id, topic_id, note, start, end, duration, category')
-        .order('start', { ascending: false });
+      type SessionRow = {
+        id: string;
+        topic_id: string | null;
+        category?: SessionCategory | null;
+        note: string;
+        start: string;
+        end: string;
+        duration: number;
+      };
 
-      if (error?.code === '42703' && error.message.includes('sessions.category')) {
-        this.sessionCategoriesAvailable = false;
-        const legacy = await this.supabase
-          .from('sessions')
-          .select('id, topic_id, note, start, end, duration')
-          .order('start', { ascending: false });
-        data = legacy.data?.map(session => ({ ...session, category: 'study' })) ?? null;
-        error = legacy.error;
-      } else if (!error) {
-        this.sessionCategoriesAvailable = true;
+      const sessions: SessionRow[] = [];
+      let offset = 0;
+      let totalCount: number | null = null;
+      let includeCategory = true;
+
+      while (totalCount === null || offset < totalCount) {
+        const result = includeCategory
+          ? await this.supabase
+            .from('sessions')
+            .select('id, topic_id, note, start, end, duration, category', { count: 'exact' })
+            .order('start', { ascending: false })
+            .order('id', { ascending: false })
+            .range(offset, offset + SESSIONS_PAGE_SIZE - 1)
+          : await this.supabase
+            .from('sessions')
+            .select('id, topic_id, note, start, end, duration', { count: 'exact' })
+            .order('start', { ascending: false })
+            .order('id', { ascending: false })
+            .range(offset, offset + SESSIONS_PAGE_SIZE - 1);
+
+        if (result.error) {
+          if (includeCategory && result.error.code === '42703' && result.error.message.includes('sessions.category')) {
+            this.sessionCategoriesAvailable = false;
+            includeCategory = false;
+            sessions.length = 0;
+            offset = 0;
+            totalCount = null;
+            continue;
+          }
+
+          console.error('Supabase Error (getSessions):', result.error);
+          throw result.error;
+        }
+
+        if (result.count === null) {
+          throw new Error('Supabase did not return the exact session count.');
+        }
+
+        const page = result.data ?? [];
+        if (page.length === 0 && offset < result.count) {
+          throw new Error(`Supabase returned an empty session page at offset ${offset} of ${result.count}.`);
+        }
+
+        if (includeCategory) {
+          sessions.push(...page);
+        } else {
+          sessions.push(...page.map(session => ({ ...session, category: 'study' as const })));
+        }
+
+        totalCount = result.count;
+        offset += page.length;
       }
       
-      if (error) {
-        console.error('Supabase Error (getSessions):', error);
-        throw error;
-      }
-      
-      console.log('Supabase: Sessions fetched:', data);
-      return data?.map(s => ({
+      this.sessionCategoriesAvailable = includeCategory;
+      console.log('Supabase: Sessions fetched:', sessions.length);
+      return sessions.map(s => ({
         id: s.id,
         topicId: s.topic_id,
         category: s.category ?? 'study',
